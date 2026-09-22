@@ -5,6 +5,39 @@ import Testing
 
 // MARK: - Pure porcelain parsing
 
+@Test func gitCommandsOptOutOfOptionalLocks() throws {
+    let directory = URL(fileURLWithPath: "/repo")
+    let status = GitStatusService.commandArguments(["status", "--porcelain"], directory: directory)
+    #expect(status == ["--no-optional-locks", "-C", "/repo", "status", "--porcelain"])
+
+    let diff = GitStatusService.diffArguments(repoRoot: directory, paths: ["Sources/App.swift"], noIndex: false)
+    let lock = try #require(diff.firstIndex(of: "--no-optional-locks"))
+    let subcommand = try #require(diff.firstIndex(of: "diff"))
+    #expect(lock < subcommand)
+}
+
+@Test func singleFlightSharesOneOperation() async {
+    let flight = InFlightSingleFlight<Int>()
+    let counter = OperationCounter()
+    async let first = flight.run(key: "repo") {
+        await counter.increment()
+        try? await Task.sleep(for: .milliseconds(80))
+        return 1
+    }
+    async let second = flight.run(key: "repo") {
+        await counter.increment()
+        return 2
+    }
+    let results = await [first, second]
+    #expect(results == [1, 1])
+    #expect(await counter.value == 1)
+}
+
+private actor OperationCounter {
+    private(set) var value = 0
+    func increment() { value += 1 }
+}
+
 @Test func parsePorcelainMapsStatuses() {
     let root = URL(fileURLWithPath: "/repo")
     let output = """

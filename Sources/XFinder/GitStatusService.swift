@@ -101,9 +101,32 @@ enum GitStatusService {
         }
     }
 
+    /// Global git options shared by every invocation. `--no-optional-locks` keeps
+    /// `status` from creating `.git/index.lock`, which the pane watcher would
+    /// otherwise treat as a directory change and refresh forever.
+    static func commandArguments(_ arguments: [String], directory: URL) -> [String] {
+        ["--no-optional-locks", "-C", directory.path] + arguments
+    }
+
+    static func diffArguments(repoRoot: URL, paths: [String], noIndex: Bool) -> [String] {
+        var arguments = ["--no-optional-locks", "-C", repoRoot.path, "diff"]
+        if noIndex { arguments.append("--no-index") }
+        arguments.append("--")
+        arguments.append(contentsOf: paths)
+        return arguments
+    }
+
     /// Reads the git state of `directory` off the calling actor.
+    /// Concurrent callers for the same path share one in-flight read.
     /// Returns nil when the directory is not inside a git work tree.
     static func snapshot(for directory: URL) async -> GitDirectorySnapshot? {
+        let key = directory.standardizedFileURL.path
+        return await flight.run(key: key) {
+            await loadSnapshot(for: directory)
+        }
+    }
+
+    private static func loadSnapshot(for directory: URL) async -> GitDirectorySnapshot? {
         guard let rootOutput = await run(["rev-parse", "--show-toplevel"], in: directory) else { return nil }
         let rootPath = rootOutput.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !rootPath.isEmpty else { return nil }
@@ -119,6 +142,8 @@ enum GitStatusService {
 
         return GitDirectorySnapshot(repoRoot: root, branch: branch, fileStatuses: statuses, recentCommits: commits)
     }
+
+    private static let flight = InFlightSingleFlight<GitDirectorySnapshot?>()
 
     /// Parses `git status --porcelain` (v1) into absolute-path statuses.
     /// Pure and unit-tested; rename lines use their new path, quoted paths are
@@ -170,9 +195,9 @@ enum GitStatusService {
         let path = fileURL.path
         if status == .untracked || status == .added {
             return await runAllowingDiffExit(
-                ["-C", repoRoot.path, "diff", "--no-index", "--", "/dev/null", path])
+                diffArguments(repoRoot: repoRoot, paths: ["/dev/null", path], noIndex: true))
         }
-        return await runAllowingDiffExit(["-C", repoRoot.path, "diff", "--", path])
+        return await runAllowingDiffExit(diffArguments(repoRoot: repoRoot, paths: [path], noIndex: false))
     }
 
     /// Pure classification of unified-diff lines for colored rendering.
@@ -199,7 +224,7 @@ enum GitStatusService {
     }
 
     private static func runAllowingDiffExit(_ arguments: [String]) async -> String? {
-        await Task.detached(priority: .userInitiated) { () -> String? in
+        await Task.detached(priority: .utility) { () -> String? in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
             process.arguments = arguments
@@ -216,10 +241,10 @@ enum GitStatusService {
     }
 
     private static func run(_ arguments: [String], in directory: URL) async -> String? {
-        await Task.detached(priority: .userInitiated) { () -> String? in
+        await Task.detached(priority: .utility) { () -> String? in
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-            process.arguments = ["-C", directory.path] + arguments
+            process.arguments = commandArguments(arguments, directory: directory)
             let stdout = Pipe()
             process.standardOutput = stdout
             process.standardError = Pipe()
@@ -229,5 +254,30 @@ enum GitStatusService {
             guard process.terminationStatus == 0 else { return nil }
             return String(data: data, encoding: .utf8)
         }.value
+    }
+}
+
+/// Shares one in-flight operation per key. A second caller waits for the operation
+/// already running instead of starting another.
+actor InFlightSingleFlight<Value: Sendable> {
+    private struct Slot {
+        let id: UUID
+        let task: Task<Value, Never>
+    }
+
+    private var inflight: [String: Slot] = [:]
+
+    func run(key: String, operation: @escaping @Sendable () async -> Value) async -> Value {
+        if let existing = inflight[key] {
+            return await existing.task.value
+        }
+        let id = UUID()
+        let task = Task.detached { await operation() }
+        inflight[key] = Slot(id: id, task: task)
+        let value = await task.value
+        if inflight[key]?.id == id {
+            inflight[key] = nil
+        }
+        return value
     }
 }

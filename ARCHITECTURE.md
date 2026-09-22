@@ -83,6 +83,11 @@ state and reloads expanded subfolders after file operations or FSEvents updates.
 `DisplayFormatters` turns dates/sizes into display strings (pure, injectable
 clock for testing). Directory reads run off the main thread via the async
 `contents` overload; panes guard concurrent reloads with a generation counter.
+`DirectorySizeService` fills the pane status-bar total off the main thread once per
+directory: it skips dependency, VCS, and build trees plus package contents, and
+stops at an entry/time budget so the total can be approximate. Listing reloads
+still follow FSEvents, but `.git` metadata events are ignored and a real change
+only schedules one follow-up size scan after a quiet period.
 `FileSearchService` recursively searches a focused pane's folder off-main, and
 `FileInfoService` builds the Get Info snapshot (path, kind, size, timestamps,
 permissions, access flags). `QuickLookController` delegates to the system
@@ -106,10 +111,12 @@ permissions, access flags). `QuickLookController` delegates to the system
 
 ## Git awareness & agent bridge
 
-- `GitStatusService` shells out to `git` (off-main) and returns an immutable
-  `GitDirectorySnapshot`: branch, per-path statuses (row badges), recent
-  commits (the toolbar's project status card). Porcelain/log parsing is pure
-  and unit-tested; a temp-repo integration test covers the real CLI.
+- `GitStatusService` shells out to `git` (off-main, utility priority) and returns
+  an immutable `GitDirectorySnapshot`: branch, per-path statuses (row badges),
+  recent commits (the toolbar's project status card). Invocations pass
+  `--no-optional-locks` and share one in-flight snapshot per directory so status
+  cannot rewrite `.git` and retrigger the pane watcher. Porcelain/log parsing is
+  pure and unit-tested; a temp-repo integration test covers the real CLI.
 - `AgentInboxScanner` is the local review-workbench aggregator. It combines
   known project roots from workspaces, stars, and Claude/Codex session metadata,
   then attaches each project's git snapshot, recent changes, and lightweight

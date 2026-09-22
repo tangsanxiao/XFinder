@@ -18,24 +18,41 @@ import Testing
         try? "hello".write(to: dir.appendingPathComponent("new.txt"), atomically: true, encoding: .utf8)
     }
 
-    let received = await firstTick(stream, timeout: .seconds(10))
+    let received = await firstPaths(stream, timeout: .seconds(10))
     writer.cancel()
-    #expect(received)
+    #expect(received.contains { $0.hasSuffix("new.txt") })
 }
 
-/// Returns true if the stream yields at least one element before the timeout.
-private func firstTick(_ stream: AsyncStream<Void>, timeout: Duration) async -> Bool {
-    await withTaskGroup(of: Bool.self) { group in
+@Test func gitMetadataEventsDoNotRefreshListing() {
+    let root = "/Users/me/Interview"
+    #expect(
+        DirectoryWatchFilter.shouldRefreshListing(["\(root)/.git/index.lock"], watchedPath: root) == false
+    )
+    #expect(DirectoryWatchFilter.shouldRefreshListing(["\(root)/.git"], watchedPath: root) == false)
+    #expect(DirectoryWatchFilter.shouldRefreshListing(["\(root)/.github/workflows/ci.yml"], watchedPath: root))
+    #expect(DirectoryWatchFilter.shouldRefreshListing(["\(root)/README.md"], watchedPath: root))
+    #expect(
+        DirectoryWatchFilter.shouldRefreshListing(
+            ["\(root)/.git/index.lock", "\(root)/README.md"],
+            watchedPath: root
+        )
+    )
+    #expect(DirectoryWatchFilter.shouldRefreshListing([], watchedPath: root))
+}
+
+/// Returns the first path batch, or an empty array when the timeout wins.
+private func firstPaths(_ stream: AsyncStream<[String]>, timeout: Duration) async -> [String] {
+    await withTaskGroup(of: [String]?.self) { group in
         group.addTask {
-            for await _ in stream { return true }
-            return false
+            for await paths in stream { return paths }
+            return nil
         }
         group.addTask {
             try? await Task.sleep(for: timeout)
-            return false
+            return nil
         }
-        let result = await group.next() ?? false
+        let result = await group.next() ?? nil
         group.cancelAll()
-        return result
+        return result ?? []
     }
 }

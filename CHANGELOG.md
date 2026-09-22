@@ -2,18 +2,16 @@
 
 Key user-visible changes to XFinder. Newest first.
 
-## [Unreleased]
+## [0.7.0] — Usage Insights and Performance
+
+### Changed
+- File pane directory size no longer rescans the whole tree on every folder change. The scan skips dependency, VCS, and build directories plus package contents, stops at a fixed budget, and shows an approximate total. Git status no longer writes `.git` locks that retrigger the folder watcher.
 
 ### Added
-- Token Usage panel (sidebar chart icon): offline token statistics from local AI tool logs — Claude Code, Codex, Kimi Code, Grok, GLM/ZCode, plus Cursor/Antigravity (via tokscale caches), GitHub Copilot (VS Code sessions / OTel), and OpenCode (JSON/SQLite).
-- Today / 7-day / 30-day totals with input/output/cache-hit breakdowns, per-tool and per-model cards, a stacked 30-day daily trend chart, and top-session ranking with deep links into Session Center.
-- Codex quota window (usage %, window, reset time, plan) read from local session logs without any network request.
-- Grok credit quota (usage %, weekly window, reset time, subscription tier) read from local logs.
-- Optional cost estimates from a built-in static USD price list (labelled as estimates); configurable history retention and opt-in auto-refresh in Settings.
-- Settings → About shows the app version and build number with a user-initiated Check for Updates (GitHub latest release).
-- Settings → Storage shows the system volume's total/used/available capacity with a progress bar (Finder's available-space convention).
-- Each file pane's new status bar shows the top-level item count and the directory's recursive on-disk size, computed in the background with cancellation.
-- Network Status gains a Proxy & Tunnel Usage section: Shadowrocket's local cumulative counters, an on-demand subscription quota check (upload/download/total/expiry from the provider's own header), and active tunnel interface counters covering OpenVPN and other VPN clients.
+- Token Usage: local AI tool usage statistics, trends, quota information and optional estimated costs, with links to related sessions.
+- Network Status: proxy subscription usage and VPN/tunnel traffic counters.
+- Settings: app version, manual update checks and disk capacity information.
+- File panes: item count and bounded background directory-size estimates.
 
 ## [0.6.2] — Toolbar Cleanup
 

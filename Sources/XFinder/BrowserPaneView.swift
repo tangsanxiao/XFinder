@@ -49,10 +49,15 @@ struct BrowserPane: View {
     @State private var keyMonitor: Any?
     @State private var hostingWindowNumber: Int?
     @State private var scheduledReloadTask: Task<Void, Never>?
-    /// Recursive size of the current directory for the status bar; nil while
-    /// computing or when the walk was cancelled/failed.
+    /// Recursive size of the current directory for the status bar; nil while the
+    /// first scan for this URL is running, or when that scan was cancelled/failed.
     @State private var directorySizeBytes: Int64?
+    @State private var directorySizeIsApproximate = false
+    @State private var directorySizeURL: URL?
     @State private var directorySizeTask: Task<Void, Never>?
+    @State private var directorySizeRefreshTask: Task<Void, Never>?
+    @State private var directorySizeGeneration = 0
+    @State private var directorySizeNeedsFollowUp = false
     @State private var gitSnapshot: GitDirectorySnapshot?
     @State private var showsProjectCard = false
     @State private var showsAnalysis = false
@@ -152,6 +157,8 @@ struct BrowserPane: View {
             keyMonitor = nil
             scheduledReloadTask?.cancel()
             scheduledReloadTask = nil
+            directorySizeRefreshTask?.cancel()
+            directorySizeRefreshTask = nil
             directorySizeTask?.cancel()
             directorySizeTask = nil
         }
@@ -210,7 +217,12 @@ struct BrowserPane: View {
             // on disk — files added/removed/renamed or their contents edited.
             var pendingWatcherReload: Task<Void, Never>?
             defer { pendingWatcherReload?.cancel() }
-            for await _ in DirectoryWatcher.changes(of: currentURL) {
+            for await paths in DirectoryWatcher.changes(of: currentURL) {
+                // `.git` metadata (index.lock from our own git status) must not
+                // cancel a listing reload that a real file event already scheduled.
+                guard DirectoryWatchFilter.shouldRefreshListing(paths, watchedPath: currentURL.path) else {
+                    continue
+                }
                 pendingWatcherReload?.cancel()
                 let watchedURL = currentURL
                 let watchedHiddenMode = showsHiddenItems
@@ -474,7 +486,7 @@ struct BrowserPane: View {
             Text(store.loc("\(items.count) 项", "\(items.count) items"))
             if let directorySizeBytes {
                 Text("·")
-                Text(store.loc("共 ", "Total ") + DisplayFormatters.compactSize(directorySizeBytes))
+                Text(directorySizeLabel(directorySizeBytes))
             } else if directorySizeTask != nil {
                 ProgressView()
                     .controlSize(.mini)
@@ -489,19 +501,64 @@ struct BrowserPane: View {
         .background(Color(nsColor: .controlBackgroundColor))
     }
 
-    /// Restarts the recursive size walk for the current directory; a previous
-    /// walk still running for a superseded directory is cancelled. @State
-    /// reads inside the task stay live, so a stale result is dropped when the
-    /// pane has already navigated elsewhere.
-    private func refreshDirectorySize() {
-        directorySizeTask?.cancel()
+    private func directorySizeLabel(_ bytes: Int64) -> String {
+        let size = DisplayFormatters.compactSize(bytes)
+        if directorySizeIsApproximate {
+            return store.loc("共 ≈ \(size)", "Total ≈ \(size)")
+        }
+        return store.loc("共 \(size)", "Total \(size)")
+    }
+
+    /// Starts the size walk when the pane arrives at `url`. A cached result or an
+    /// in-flight walk for that same URL is left alone.
+    private func ensureDirectorySize(for url: URL) {
+        if directorySizeURL == url, directorySizeBytes != nil || directorySizeTask != nil {
+            return
+        }
+        directorySizeRefreshTask?.cancel()
+        directorySizeRefreshTask = nil
+        directorySizeNeedsFollowUp = false
+        beginDirectorySizeScan(for: url, resetDisplay: true)
+    }
+
+    /// File-list refreshes do not restart the walk. After changes stay quiet for
+    /// a few seconds, one follow-up scan replaces the cached total.
+    private func scheduleDirectorySizeRefresh() {
         let url = currentURL
-        directorySizeBytes = nil
-        directorySizeTask = Task { @MainActor in
-            defer { directorySizeTask = nil }
-            let size = await DirectorySizeService.recursiveAllocatedSize(of: url)
+        directorySizeRefreshTask?.cancel()
+        directorySizeRefreshTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(4))
             guard !Task.isCancelled, url == currentURL else { return }
-            directorySizeBytes = size
+            directorySizeRefreshTask = nil
+            if directorySizeTask != nil {
+                directorySizeNeedsFollowUp = true
+                return
+            }
+            beginDirectorySizeScan(for: url, resetDisplay: false)
+        }
+    }
+
+    private func beginDirectorySizeScan(for url: URL, resetDisplay: Bool) {
+        directorySizeTask?.cancel()
+        directorySizeGeneration += 1
+        let generation = directorySizeGeneration
+        if resetDisplay {
+            directorySizeBytes = nil
+            directorySizeIsApproximate = false
+        }
+        directorySizeURL = url
+        directorySizeTask = Task { @MainActor in
+            let result = await DirectorySizeService.recursiveAllocatedSize(of: url)
+            guard !Task.isCancelled, generation == directorySizeGeneration, url == currentURL else { return }
+            if let result {
+                directorySizeBytes = result.bytes
+                directorySizeIsApproximate = result.isApproximate
+            }
+            directorySizeTask = nil
+            if directorySizeNeedsFollowUp {
+                directorySizeNeedsFollowUp = false
+                scheduleDirectorySizeRefresh()
+            }
         }
     }
 
@@ -1703,7 +1760,7 @@ struct BrowserPane: View {
             clearRenameState()
             errorMessage = nil
             applyPostNavigationSelection()
-            refreshDirectorySize()
+            ensureDirectorySize(for: currentURL)
             await refreshGitSnapshot(generation: generation)
         } catch {
             guard generation == loadGeneration else { return }
@@ -1768,7 +1825,7 @@ struct BrowserPane: View {
                 pendingSelectionURL = nil
             }
             errorMessage = nil
-            refreshDirectorySize()
+            scheduleDirectorySizeRefresh()
             await refreshGitSnapshot(generation: generation)
         } catch {
             guard generation == loadGeneration else { return }

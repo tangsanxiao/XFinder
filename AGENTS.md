@@ -91,6 +91,10 @@
   **要求**：可见行 flatten 逻辑必须放在 `PaneVisibleRowLogic` 这类纯逻辑里，行 id/序号在模型创建时固定；`ForEach` 直接遍历行模型，不要在 `body` 里 `Array(rows.enumerated())`；FSEvents / 文件操作触发的 reload 必须 debounce 合并。
   **原因**：SwiftUI 布局会频繁读取 `body`，在里面递归排序、复制行模型或为每个文件事件开 reload 任务，会把主线程耗在 `LazyVStack/ForEach` diff 和布局上。
 
+- **情况**：状态栏递归计算当前目录大小，并且每次目录刷新都整树重扫；`git status` 写 `.git/index.lock` 又被同一个 FSEvents 监听当成新的目录变化。
+  **要求**：监听要带上变化路径，仅 `.git` 元数据变化不得刷新列表或重算大小。`git` 调用必须带 `--no-optional-locks`，同一路径的 status 单飞，优先级用 utility。大小扫描只在进入目录时启动；同一路径已有结果或正在扫描时，文件变化只把下一次扫描推迟到安静几秒后的一次。扫描跳过 `.git`、`node_modules`、`.build`、`DerivedData` 和包内容，并设条目数与时间上限，超出或跳过后状态栏标成约数。禁止无上限整树重扫，禁止取消后立刻再扫同一棵树。
+  **原因**：曾在含 `node_modules` 的仓库里形成自触发环，大小扫描叠在一起，CPU 长期占满一个核以上。
+
 - **情况**：列表列头、`BrowserSortKey` 和 `PaneFileSortLogic` 分散维护,曾出现 Kind 有排序逻辑但列头不可点、Size 完全缺失。
   **要求**：新增或调整列表列时必须同步检查排序枚举、默认方向、纯排序逻辑、可点击列头和升降序测试;排序只用已加载的 `BrowserFileItem` 元数据,不能临时读取文件。
   **原因**：只补 UI 或只补逻辑都会形成表面存在但不可用的半成品;排序时追加 IO 会在大目录里阻塞交互。
