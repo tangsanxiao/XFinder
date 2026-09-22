@@ -18,7 +18,7 @@ import Testing
         try? "hello".write(to: dir.appendingPathComponent("new.txt"), atomically: true, encoding: .utf8)
     }
 
-    let received = await firstPaths(stream, timeout: .seconds(10))
+    let received = await matchingPaths(stream, suffix: "new.txt", timeout: .seconds(10))
     writer.cancel()
     #expect(received.contains { $0.hasSuffix("new.txt") })
 }
@@ -40,11 +40,24 @@ import Testing
     #expect(DirectoryWatchFilter.shouldRefreshListing([], watchedPath: root))
 }
 
-/// Returns the first path batch, or an empty array when the timeout wins.
-private func firstPaths(_ stream: AsyncStream<[String]>, timeout: Duration) async -> [String] {
+@Test func watcherTestWaitsPastUnrelatedBatches() async {
+    let stream = AsyncStream<[String]> { continuation in
+        continuation.yield(["/fixture"])
+        continuation.yield(["/fixture/temporary-file"])
+        continuation.yield(["/fixture/new.txt"])
+        continuation.finish()
+    }
+    let received = await matchingPaths(stream, suffix: "new.txt", timeout: .seconds(1))
+    #expect(received == ["/fixture/new.txt"])
+}
+
+/// FSEvents may report directory creation or atomic-write temp files before the target.
+private func matchingPaths(_ stream: AsyncStream<[String]>, suffix: String, timeout: Duration) async -> [String] {
     await withTaskGroup(of: [String]?.self) { group in
         group.addTask {
-            for await paths in stream { return paths }
+            for await paths in stream {
+                if paths.contains(where: { $0.hasSuffix(suffix) }) { return paths }
+            }
             return nil
         }
         group.addTask {

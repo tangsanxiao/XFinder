@@ -26,6 +26,10 @@
 
 ## 测试
 
+- **情况**：FSEvents 在 CI 上可能先返回目录创建或原子写入临时文件事件，而不是测试目标文件。
+  **要求**：监听集成测试必须在有界超时内等待匹配目标的事件，不能假定第一批事件就是目标；用前置无关事件的 fixture 锁住等待逻辑。
+  **原因**：系统事件会合并且到达顺序不固定，首批断言会造成本地通过、远端偶发失败。
+
 - **情况**：本机只有 Command Line Tools，没有完整 Xcode。
   **要求**：测试用 swift-testing（`import Testing` / `@Test` / `#expect`），**不要用 XCTest**（`import XCTest` 会报 `no such module 'XCTest'`）。
   **原因**：XCTest 随完整 Xcode 提供；`Testing.framework` 随 Swift 工具链提供，CLT 环境只有后者。
