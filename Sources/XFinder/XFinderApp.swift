@@ -76,7 +76,7 @@ struct XFinderApp: App {
 
         WindowGroup("Markdown", for: MarkdownWindowRequest.self) { $request in
             if let request {
-                MarkdownDocumentView(url: request.url)
+                MarkdownDocumentView(url: request.url, startsEditing: request.startsEditing == true)
                     .environmentObject(store)
                     .environmentObject(speechController)
             } else {

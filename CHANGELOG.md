@@ -2,6 +2,14 @@
 
 Key user-visible changes to XFinder. Newest first.
 
+## [0.7.1] — File Creation and Column Browsing
+
+### Added
+- File panes have an always-visible New menu and contextual creation in list, icon, and column views. Name a Markdown document or folder before creating it, with an explicit destination and optional direct editing.
+
+### Fixed
+- Column browsing stays visible when a child is selected. Newly created items are revealed in the originating pane without collapsing expanded folders or overwriting existing files.
+
 ## [0.7.0] — Usage Insights and Performance
 
 ### Changed

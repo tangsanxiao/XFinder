@@ -21,8 +21,9 @@ struct MarkdownDocumentView: View {
     @State private var pendingSibling: MarkdownSiblingFile?
     @State private var didCopyRichText = false
 
-    init(url: URL) {
+    init(url: URL, startsEditing: Bool = false) {
         _document = StateObject(wrappedValue: MarkdownDocumentController(url: url))
+        _mode = State(initialValue: startsEditing ? .edit : .preview)
     }
 
     var body: some View {

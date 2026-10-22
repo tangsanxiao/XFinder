@@ -34,6 +34,9 @@ struct BrowserPane: View {
     /// or file id (icons view) consumed by the ScrollViewReader onChange.
     @State private var keyboardScrollTarget: String?
     @State private var pendingSelectionURL: URL?
+    @State private var creationRequest: PaneCreationRequest?
+    @State private var columnDirectoryURL: URL?
+    @State private var columnLoadGeneration = 0
     /// Set when entering a folder from the keyboard (Cmd+↓): select its first
     /// item after the reload so arrow keys keep working.
     @State private var pendingSelectFirstItem = false
@@ -165,6 +168,11 @@ struct BrowserPane: View {
         .sheet(isPresented: $showsGoToPath) {
             goToPathSheet
         }
+        .sheet(item: $creationRequest) { request in
+            PaneCreationSheet(request: request) { name, openEditor in
+                await finishCreation(request, name: name, openEditor: openEditor)
+            }
+        }
         .sheet(item: $infoSnapshot) { snapshot in
             FileInfoSheet(
                 snapshot: snapshot,
@@ -239,8 +247,19 @@ struct BrowserPane: View {
         .onChange(of: store.fileOperationRevision) { _ in
             scheduleReload(selecting: pendingSelectionURL)
         }
+        .onChange(of: currentURL) { _ in
+            columnDirectoryURL = nil
+            columnLoadGeneration += 1
+        }
         .onAppear { liveViewMode = viewMode }
-        .onChange(of: viewMode) { liveViewMode = $0 }
+        .onChange(of: viewMode) { newMode in
+            liveViewMode = newMode
+            if newMode == .columns, let id = singleSelection,
+                let file = loadedFiles.first(where: { $0.id == id })
+            {
+                prepareColumnDrillDown(file)
+            }
+        }
         .onChange(of: root.path) { newPath in
             currentURL = URL(fileURLWithPath: newPath)
             backStack.removeAll()
@@ -342,7 +361,8 @@ struct BrowserPane: View {
                     copyTo: { destination in copyTargets(of: file, to: destination) },
                     moveTo: { destination in moveTargets(of: file, to: destination) },
                     onBeginDrag: { beginDrag(file) },
-                    dropInto: { providers in dropOnFolder(file.url, providers: providers) }
+                    dropInto: { providers in dropOnFolder(file.url, providers: providers) },
+                    createItem: { kind in requestCreation(kind, for: file) }
                 )
             }
         }
@@ -418,7 +438,8 @@ struct BrowserPane: View {
                                 copyTo: { destination in copyTargets(of: row.file, to: destination) },
                                 moveTo: { destination in moveTargets(of: row.file, to: destination) },
                                 onBeginDrag: { beginDrag(row.file) },
-                                dropInto: { providers in dropOnFolder(row.file.url, providers: providers) }
+                                dropInto: { providers in dropOnFolder(row.file.url, providers: providers) },
+                                createItem: { kind in requestCreation(kind, for: row.file) }
                             )
                             .frame(width: proxy.size.width, alignment: .leading)
                             .clipped()
@@ -615,6 +636,7 @@ struct BrowserPane: View {
         guard NSApp.keyWindow?.windowNumber == hostingWindowNumber,
             store.focusedPaneID == root.id,
             renamingFileID == nil,
+            creationRequest == nil,
             showsGoToPath == false,
             showsAnalysis == false
         else { return event }
@@ -733,7 +755,7 @@ struct BrowserPane: View {
     }
 
     private func handlePaneCommand(_ command: PaneCommand) {
-        guard store.focusedPaneID == root.id, renamingFileID == nil else { return }
+        guard store.focusedPaneID == root.id, renamingFileID == nil, creationRequest == nil else { return }
         switch command {
         case .newFolder:
             createFolder()
@@ -899,17 +921,10 @@ struct BrowserPane: View {
 
     @ViewBuilder
     private var emptyAreaMenu: some View {
-        Button {
-            createFolder()
-        } label: {
-            Label("New Folder", systemImage: "folder.badge.plus")
+        PaneCreationMenuItems { kind in
+            requestCreation(kind, in: currentURL)
         }
-
-        Button {
-            createMarkdownFile()
-        } label: {
-            Label("New MD", systemImage: "doc.badge.plus")
-        }
+        Divider()
 
         Button {
             onFocus()
@@ -1022,33 +1037,59 @@ struct BrowserPane: View {
     }
 
     private func createFolder() {
-        onFocus()
-        guard let url = store.createFolder(in: currentURL) else { return }
-        Task {
-            await reloadPreservingExpansion()
-            guard let item = selectLoadedFile(at: url) else { return }
-            selectOnly(item)
-            beginRename(item)
-        }
+        requestCreation(.folder, in: currentURL)
     }
 
     private func createMarkdownFile() {
+        requestCreation(.markdown, in: currentURL)
+    }
+
+    private func requestCreation(_ kind: PaneCreationKind, for file: BrowserFileItem) {
+        requestCreation(kind, in: PaneCreationLogic.directory(for: file.url, canBrowseInline: canBrowseInline(file)))
+    }
+
+    private func requestCreation(_ kind: PaneCreationKind, in directory: URL) {
         onFocus()
-        guard let url = store.createMarkdownFile(in: currentURL) else { return }
-        Task {
-            await reloadPreservingExpansion()
-            _ = selectLoadedFile(at: url)
+        clearRenameState()
+        creationRequest = PaneCreationRequest(kind: kind, directory: directory, origin: currentURL)
+    }
+
+    private func finishCreation(_ request: PaneCreationRequest, name: String, openEditor: Bool) async -> String? {
+        do {
+            let url = try await store.createPaneItem(in: request.directory, named: name, kind: request.kind)
+            // A completed operation must not navigate a pane the user has since moved.
+            if currentURL == request.origin {
+                filterText = ""
+                categoryFilter = nil
+                if url.lastPathComponent.hasPrefix(".") { showsHiddenItems = true }
+                pendingSelectionURL = url
+                if PaneCreationLogic.needsNavigation(to: request.directory, from: currentURL, viewMode: liveViewMode) {
+                    navigate(to: request.directory)
+                } else {
+                    if request.directory.standardizedFileURL != currentURL.standardizedFileURL {
+                        if liveViewMode == .list { expandedFolders.insert(request.directory.path) }
+                        if liveViewMode == .columns { columnDirectoryURL = request.directory }
+                    }
+                    scheduleReload(selecting: url)
+                }
+            }
+            if openEditor, request.kind == .markdown {
+                openWindow(value: MarkdownWindowRequest(url: url, startsEditing: true))
+            }
+            return nil
+        } catch {
+            return error.localizedDescription
         }
     }
 
     private var columnContent: some View {
         ScrollView(.horizontal) {
             HStack(alignment: .top, spacing: 0) {
-                columnList(sortedItems, width: 240)
+                columnList(sortedItems, directory: currentURL, width: 240)
 
-                if let selectedFolderChildren {
+                if let selectedFolderChildren, let columnDirectoryURL {
                     Divider()
-                    columnList(selectedFolderChildren, width: 260)
+                    columnList(selectedFolderChildren, directory: columnDirectoryURL, width: 260)
                 }
             }
             .frame(maxHeight: .infinity, alignment: .topLeading)
@@ -1107,6 +1148,13 @@ struct BrowserPane: View {
         // Selection and view controls stay together; project status and pane
         // management remain separated so the row is easy to scan.
         HStack(spacing: 8) {
+            PaneCreationMenu(directory: currentURL) { kind in
+                requestCreation(kind, in: currentURL)
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .helpTip(store.loc("新建", "New"))
             categoryFilterButton
             viewModeButton
             readAloudMenu
@@ -1613,11 +1661,8 @@ struct BrowserPane: View {
     }
 
     private var selectedFolderChildren: [BrowserFileItem]? {
-        guard let selectedID = singleSelection,
-            let selected = items.first(where: { $0.id == selectedID }),
-            canBrowseInline(selected)
-        else { return nil }
-        return expandedContents[selected.id].map(sorted)
+        guard let directory = columnDirectoryURL else { return nil }
+        return expandedContents[directory.path].map { sorted(visible($0)) }
     }
 
     private var selectableFilesForCurrentView: [BrowserFileItem] {
@@ -1676,56 +1721,71 @@ struct BrowserPane: View {
         speechController.start(url: file.url, kind: kind)
     }
 
-    private func columnList(_ source: [BrowserFileItem], width: CGFloat) -> some View {
-        LazyVStack(spacing: 0) {
-            ForEach(source) { file in
-                ColumnFileRow(
-                    file: file,
-                    isSelected: selection.contains(file.id),
-                    isActivePane: isFocused,
-                    canBrowseInline: canBrowseInline(file),
-                    isRenaming: renamingFileID == file.id,
-                    renameDraft: $renameDraft,
-                    destinations: destinations,
-                    select: {
-                        onFocus()
-                        selectOnly(file)
-                    },
-                    nameClick: {
-                        onFocus()
-                        handleNameClick(file)
-                    },
-                    commitRename: { commitRename(file) },
-                    cancelRename: { cancelRename() },
-                    rename: {
-                        onFocus()
-                        beginRename(file)
-                    },
-                    open: {
-                        onFocus()
-                        open(file)
-                    },
-                    copyFiles: {
-                        onFocus()
-                        copyTargetsToPasteboard(of: file)
-                    },
-                    copyPath: {
-                        onFocus()
-                        copyPath(file.url.path)
-                    },
-                    reveal: { NSWorkspace.shared.activateFileViewerSelecting([file.url]) },
-                    trash: { trashTargets(of: file) },
-                    compress: { compress(file) },
-                    duplicate: { duplicateTargets(of: file) },
-                    getInfo: { showInfo(for: file.url) },
-                    quickLook: { quickLook(actionTargets(for: file)) },
-                    canReadAloud: canReadAloud(file),
-                    readAloud: { startReadAloud(file) },
-                    copyTo: { destination in copyTargets(of: file, to: destination) },
-                    moveTo: { destination in moveTargets(of: file, to: destination) },
-                    onBeginDrag: { beginDrag(file) },
-                    dropInto: { providers in dropOnFolder(file.url, providers: providers) }
-                )
+    private func columnList(_ source: [BrowserFileItem], directory: URL, width: CGFloat) -> some View {
+        ScrollViewReader { scrollProxy in
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(source) { file in
+                        ColumnFileRow(
+                            file: file,
+                            isSelected: selection.contains(file.id),
+                            isActivePane: isFocused,
+                            canBrowseInline: canBrowseInline(file),
+                            isRenaming: renamingFileID == file.id,
+                            renameDraft: $renameDraft,
+                            destinations: destinations,
+                            select: {
+                                onFocus()
+                                selectOnly(file)
+                            },
+                            nameClick: {
+                                onFocus()
+                                handleNameClick(file)
+                            },
+                            commitRename: { commitRename(file) },
+                            cancelRename: { cancelRename() },
+                            rename: {
+                                onFocus()
+                                beginRename(file)
+                            },
+                            open: {
+                                onFocus()
+                                open(file)
+                            },
+                            copyFiles: {
+                                onFocus()
+                                copyTargetsToPasteboard(of: file)
+                            },
+                            copyPath: {
+                                onFocus()
+                                copyPath(file.url.path)
+                            },
+                            reveal: { NSWorkspace.shared.activateFileViewerSelecting([file.url]) },
+                            trash: { trashTargets(of: file) },
+                            compress: { compress(file) },
+                            duplicate: { duplicateTargets(of: file) },
+                            getInfo: { showInfo(for: file.url) },
+                            quickLook: { quickLook(actionTargets(for: file)) },
+                            canReadAloud: canReadAloud(file),
+                            readAloud: { startReadAloud(file) },
+                            copyTo: { destination in copyTargets(of: file, to: destination) },
+                            moveTo: { destination in moveTargets(of: file, to: destination) },
+                            onBeginDrag: { beginDrag(file) },
+                            dropInto: { providers in dropOnFolder(file.url, providers: providers) },
+                            createItem: { kind in requestCreation(kind, for: file) }
+                        )
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 1, alignment: .topLeading)
+            }
+            .contentShape(Rectangle())
+            .contextMenu {
+                PaneCreationMenuItems { kind in requestCreation(kind, in: directory) }
+            }
+            .onChange(of: keyboardScrollTarget) { target in
+                guard let target, source.contains(where: { $0.id == target }) else { return }
+                scrollProxy.scrollTo(target)
+                keyboardScrollTarget = nil
             }
         }
         .frame(width: width)
@@ -1736,9 +1796,10 @@ struct BrowserPane: View {
     /// handlers). Fire-and-forget; staleness is handled by `loadGeneration`.
     private func scheduleReload(selecting targetURL: URL? = nil) {
         scheduledReloadTask?.cancel()
+        let scheduledURL = currentURL
         scheduledReloadTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(120))
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, currentURL == scheduledURL else { return }
             await reloadPreservingExpansion(selecting: targetURL)
             if !Task.isCancelled {
                 scheduledReloadTask = nil
@@ -1754,6 +1815,8 @@ struct BrowserPane: View {
             let loaded = try await FileBrowserService.contents(of: currentURL, includingHidden: showsHiddenItems)
             guard generation == loadGeneration else { return }
             items = loaded
+            columnLoadGeneration += 1
+            columnDirectoryURL = nil
             expandedFolders.removeAll()
             expandedContents.removeAll()
             stableDirectoryModificationDates = PaneFileSortLogic.directoryModificationDates(in: [loaded])
@@ -1805,7 +1868,11 @@ struct BrowserPane: View {
         do {
             let loaded = try await FileBrowserService.contents(of: currentURL, includingHidden: showsHiddenItems)
             var reloadedContents: [String: [BrowserFileItem]] = [:]
-            for folderID in expandedFolders {
+            var foldersToReload = expandedFolders
+            if liveViewMode == .columns, let columnDirectoryURL {
+                foldersToReload.insert(columnDirectoryURL.path)
+            }
+            for folderID in foldersToReload {
                 let folderURL = URL(fileURLWithPath: folderID)
                 reloadedContents[folderID] = try? await FileBrowserService.contents(
                     of: folderURL,
@@ -1821,8 +1888,11 @@ struct BrowserPane: View {
                 existing: stableDirectoryModificationDates,
                 groups: [loaded] + Array(reloadedContents.values)
             )
-            if let targetURL, selectLoadedFile(at: targetURL) != nil {
+            if let targetURL = targetURL ?? pendingSelectionURL, let selected = selectLoadedFile(at: targetURL) {
                 pendingSelectionURL = nil
+                keyboardScrollTarget =
+                    liveViewMode == .list
+                    ? flatRows.first(where: { $0.file.id == selected.id })?.id : selected.id
             }
             errorMessage = nil
             scheduleDirectorySizeRefresh()
@@ -1982,13 +2052,21 @@ struct BrowserPane: View {
     }
 
     private func prepareColumnDrillDown(_ file: BrowserFileItem) {
-        guard liveViewMode == .columns, canBrowseInline(file) else { return }
-        guard expandedContents[file.id] == nil else { return }
+        guard liveViewMode == .columns else { return }
+        let directory = PaneCreationLogic.columnDirectory(
+            afterSelecting: file.url, current: currentURL,
+            canBrowseInline: canBrowseInline(file), previous: columnDirectoryURL)
+        if directory != columnDirectoryURL { columnLoadGeneration += 1 }
+        columnDirectoryURL = directory
+        guard let directory, expandedContents[directory.path] == nil else { return }
+        let generation = columnLoadGeneration
+        let origin = currentURL
         Task {
             let children = try? await FileBrowserService.contents(
-                of: file.url, includingHidden: showsHiddenItems)
-            if expandedContents[file.id] == nil {
-                expandedContents[file.id] = children
+                of: directory, includingHidden: showsHiddenItems)
+            guard generation == columnLoadGeneration, currentURL == origin else { return }
+            if expandedContents[directory.path] == nil {
+                expandedContents[directory.path] = children
             }
         }
     }
@@ -2043,8 +2121,8 @@ struct BrowserPane: View {
     /// Files to act on for a row context-menu action: the whole selection when
     /// the right-clicked row is part of it, otherwise just that row.
     private func actionTargets(for file: BrowserFileItem) -> [BrowserFileItem] {
-        let ids = selection.contains(file.id) ? selection : [file.id]
-        return flatRows.map(\.file).filter { ids.contains($0.id) }
+        guard selection.contains(file.id) else { return [file] }
+        return selectableFilesForCurrentView.filter { selection.contains($0.id) }
     }
 
     // Row context-menu actions operate on the whole selection (or just the

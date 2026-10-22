@@ -106,6 +106,7 @@ struct FileRow: View {
     let moveTo: (PaneDestination) -> Void
     let onBeginDrag: () -> Void
     let dropInto: ([NSItemProvider]) -> Bool
+    let createItem: (PaneCreationKind) -> Void
     @FocusState private var isRenameFieldFocused: Bool
     @State private var isDropTargeted = false
 
@@ -184,6 +185,12 @@ struct FileRow: View {
             }
         }
         .contextMenu {
+            PaneCreationMenu(
+                directory: PaneCreationLogic.directory(for: file.url, canBrowseInline: canBrowseInline),
+                contextualFolder: canBrowseInline,
+                create: createItem
+            )
+            Divider()
             Button(canBrowseInline ? "Enter Folder" : "Open") { open() }
             if MarkdownFileService.isMarkdownURL(file.url) {
                 Button("Open with Default App") { NSWorkspace.shared.open(file.url) }
@@ -321,6 +328,7 @@ struct IconFileCell: View {
     let moveTo: (PaneDestination) -> Void
     let onBeginDrag: () -> Void
     let dropInto: ([NSItemProvider]) -> Bool
+    let createItem: (PaneCreationKind) -> Void
     @FocusState private var isRenameFieldFocused: Bool
     @State private var isDropTargeted = false
 
@@ -362,6 +370,12 @@ struct IconFileCell: View {
             }
         }
         .contextMenu {
+            PaneCreationMenu(
+                directory: PaneCreationLogic.directory(for: file.url, canBrowseInline: canBrowseInline),
+                contextualFolder: canBrowseInline,
+                create: createItem
+            )
+            Divider()
             Button("Open") { open() }
             if MarkdownFileService.isMarkdownURL(file.url) {
                 Button("Open with Default App") { NSWorkspace.shared.open(file.url) }
@@ -479,6 +493,7 @@ struct ColumnFileRow: View {
     let moveTo: (PaneDestination) -> Void
     let onBeginDrag: () -> Void
     let dropInto: ([NSItemProvider]) -> Bool
+    let createItem: (PaneCreationKind) -> Void
     @FocusState private var isRenameFieldFocused: Bool
     @State private var isDropTargeted = false
 
@@ -527,6 +542,12 @@ struct ColumnFileRow: View {
             }
         }
         .contextMenu {
+            PaneCreationMenu(
+                directory: PaneCreationLogic.directory(for: file.url, canBrowseInline: canBrowseInline),
+                contextualFolder: canBrowseInline,
+                create: createItem
+            )
+            Divider()
             Button(canBrowseInline ? "Enter Folder" : "Open") { open() }
             if MarkdownFileService.isMarkdownURL(file.url) {
                 Button("Open with Default App") { NSWorkspace.shared.open(file.url) }

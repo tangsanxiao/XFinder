@@ -861,6 +861,24 @@ final class WorkspaceStore: ObservableObject {
         }
     }
 
+    func createPaneItem(in directory: URL, named name: String, kind: PaneCreationKind) async throws -> URL {
+        do {
+            let target = try await PaneCreationService.create(in: directory, name: name, kind: kind)
+            registerHistory(
+                title: "Create \(target.lastPathComponent)",
+                undo: .remove(target),
+                redo: kind == .folder ? .createDirectory(target) : .createEmptyFile(target)
+            )
+            fileOperationRevision += 1
+            statusMessage = "Created \(target.lastPathComponent)"
+            return target
+        } catch {
+            lastError = error.localizedDescription
+            statusMessage = "Create failed"
+            throw error
+        }
+    }
+
     @discardableResult
     func createMarkdownFile(in directory: URL, named name: String = "New") -> URL? {
         let target = uniqueDestinationURL(

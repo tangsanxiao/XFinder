@@ -8,13 +8,23 @@ enum MarkdownAgentActivity: Equatable {
 
 struct MarkdownWindowRequest: Codable, Hashable {
     let path: String
+    var startsEditing: Bool?
 
-    init(url: URL) {
+    init(url: URL, startsEditing: Bool = false) {
         path = url.standardizedFileURL.path
+        self.startsEditing = startsEditing ? true : nil
     }
 
     var url: URL {
         URL(fileURLWithPath: path)
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.path == rhs.path
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(path)
     }
 }
 
