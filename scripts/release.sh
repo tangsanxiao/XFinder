@@ -15,6 +15,12 @@ fi
 
 if [[ -n "${XFINDER_SIGNING_IDENTITY:-}" ]]; then
     : "${XFINDER_NOTARY_PROFILE:?Set the notarization keychain profile for Developer ID releases}"
+    [[ -z "$(git status --porcelain)" ]] || { echo "Commit reviewed sources before signing a release." >&2; exit 1; }
+    source "$ROOT_DIR/scripts/sparkle-paths.sh"
+    KEY="$("$SPARKLE_BIN/generate_keys" --account XFinder -p)"
+    [[ "$KEY" == "$(tr -d '\r\n' < Config/sparkle-public-key.txt)" ]] || {
+        echo "Keychain Sparkle public key does not match the committed key." >&2; exit 1;
+    }
     xcrun notarytool history --keychain-profile "$XFINDER_NOTARY_PROFILE" --output-format json >/dev/null
 elif [[ -n "${XFINDER_NOTARY_PROFILE:-}" ]]; then
     echo "XFINDER_SIGNING_IDENTITY is required for notarization." >&2
@@ -29,6 +35,15 @@ fi
 
 if [[ -n "${XFINDER_NOTARY_RESUME_ID:-}" ]]; then
     test -d "$APP_DIR"
+    [[ "$(/usr/libexec/PlistBuddy -c 'Print XFINDERSourceCommit' "$APP_DIR/Contents/Info.plist")" == "$(git rev-parse HEAD)" ]] || {
+        echo "Cannot resume notarization for another source commit." >&2; exit 1;
+    }
+    [[ -z "$VERSION" || "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP_DIR/Contents/Info.plist")" == "$VERSION" ]] || {
+        echo "Cannot resume notarization for another version." >&2; exit 1;
+    }
+    [[ -z "${XFINDER_BUILD_NUMBER:-}" || "$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$APP_DIR/Contents/Info.plist")" == "$XFINDER_BUILD_NUMBER" ]] || {
+        echo "Cannot resume notarization for another build." >&2; exit 1;
+    }
 elif [[ -n "$VERSION" ]]; then
     XFINDER_VERSION="$VERSION" "$ROOT_DIR/scripts/build-app.sh"
 else
@@ -76,6 +91,15 @@ if [[ -n "${XFINDER_SIGNING_IDENTITY:-}" ]]; then
 fi
 ditto -c -k --sequesterRsrc --keepParent "$APP_DIR" "$OUT_DIR/$ZIP_NAME"
 (cd "$OUT_DIR" && shasum -a 256 "$ZIP_NAME" > "$ZIP_NAME.sha256")
+
+if [[ -n "${XFINDER_SIGNING_IDENTITY:-}" ]]; then
+    source "$ROOT_DIR/scripts/sparkle-paths.sh"
+    SIGNATURE="$("$SPARKLE_BIN/sign_update" --account XFinder -p "$OUT_DIR/$ZIP_NAME")"
+    swift "$ROOT_DIR/scripts/update-manifest.swift" create "$APP_DIR" "$OUT_DIR/$ZIP_NAME" \
+        "$SIGNATURE" "$ROOT_DIR/Config/sparkle-public-key.txt" > "$OUT_DIR/appcast.xml"
+    swift "$ROOT_DIR/scripts/update-manifest.swift" verify "$APP_DIR" "$OUT_DIR/$ZIP_NAME" \
+        "$OUT_DIR/appcast.xml" "$ROOT_DIR/Config/sparkle-public-key.txt"
+fi
 
 echo "Built release artifacts:"
 echo "  $OUT_DIR/$ZIP_NAME"

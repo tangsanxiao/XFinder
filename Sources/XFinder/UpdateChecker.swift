@@ -53,24 +53,3 @@ enum ReleaseInfoParsing {
         return Release(tag: tag, url: url)
     }
 }
-
-/// User-initiated update check against the GitHub releases API — only runs
-/// when the user clicks "Check for Updates" in Settings; nothing polls.
-enum UpdateChecker {
-    static func fetchLatestRelease() async throws -> ReleaseInfoParsing.Release {
-        let requestURL = URL(string: "https://api.github.com/repos/tangsanxiao/XFinder/releases/latest")!
-        var request = URLRequest(url: requestURL, timeoutInterval: 10)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-            let release = ReleaseInfoParsing.latestRelease(fromData: data)
-        else {
-            throw UpdateCheckError.unavailable
-        }
-        return release
-    }
-
-    enum UpdateCheckError: Error {
-        case unavailable
-    }
-}

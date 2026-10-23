@@ -35,7 +35,14 @@ enum MarkdownDocumentPhase: Equatable {
 }
 
 @MainActor
-final class MarkdownDocumentController: ObservableObject {
+final class MarkdownDocumentController: ObservableObject, QuitProtectedDocument {
+    var quitDocumentName: String { url.lastPathComponent }
+
+    func saveForQuit() async -> Bool {
+        guard !isSaving, !hasExternalConflict else { return false }
+        return await save()
+    }
+
     @Published private(set) var url: URL
     @Published private(set) var phase: MarkdownDocumentPhase = .loading
     @Published private(set) var source = ""
@@ -77,7 +84,7 @@ final class MarkdownDocumentController: ObservableObject {
     }
 
     func load(discardingChanges: Bool = false) async {
-        guard discardingChanges || !isDirty else { return }
+        guard !isSaving, discardingChanges || !isDirty else { return }
         cancelPendingWork()
         loadGeneration += 1
         let generation = loadGeneration
@@ -114,7 +121,7 @@ final class MarkdownDocumentController: ObservableObject {
 
     @discardableResult
     func openSibling(_ sibling: MarkdownSiblingFile, discardingChanges: Bool = false) async -> Bool {
-        guard discardingChanges || !isDirty else { return false }
+        guard !isSaving, discardingChanges || !isDirty else { return false }
         guard sibling.url.standardizedFileURL != url else { return true }
         url = sibling.url.standardizedFileURL
         await load(discardingChanges: true)
@@ -145,6 +152,7 @@ final class MarkdownDocumentController: ObservableObject {
 
     @discardableResult
     func save(force: Bool = false) async -> Bool {
+        guard !isSaving else { return false }
         guard isEditable, isDirty, let signature else { return !isDirty }
         autosaveTask?.cancel()
         autosaveTask = nil
@@ -168,7 +176,7 @@ final class MarkdownDocumentController: ObservableObject {
             statusText = isDirty ? "Edited" : "Saved"
             onStatus?("Saved \(url.lastPathComponent)", false)
             if isDirty { scheduleAutosave() }
-            return true
+            return !isDirty
         } catch MarkdownDocumentError.changedExternally {
             isSaving = false
             hasExternalConflict = true
@@ -207,10 +215,14 @@ final class MarkdownDocumentController: ObservableObject {
 
     func handleExternalChange() async {
         await refreshSiblings()
-        guard !isDirty, let oldSignature = signature else { return }
+        guard !isDirty, !isSaving, let oldSignature = signature else { return }
+        let observedURL = url
+        let generation = loadGeneration
         do {
-            let snapshot = try await MarkdownFileService.load(from: url, limits: limits)
-            guard snapshot.signature != oldSignature else { return }
+            let snapshot = try await MarkdownFileService.load(from: observedURL, limits: limits)
+            guard !isDirty, !isSaving, url == observedURL, generation == loadGeneration,
+                signature == oldSignature, snapshot.signature != oldSignature
+            else { return }
             let previousDocument = rendered
             source = snapshot.source
             savedSource = snapshot.source

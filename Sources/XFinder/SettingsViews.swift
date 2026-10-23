@@ -3,17 +3,10 @@ import SwiftUI
 /// App settings and feature overview. Strings are bilingual via `store.loc`.
 struct SettingsView: View {
     @EnvironmentObject private var store: WorkspaceStore
+    @EnvironmentObject private var updates: AppUpdateController
     let onClose: () -> Void
     @State private var showsFeatureOverview = false
-    @State private var updateCheckInFlight = false
-    @State private var updateCheckResult: UpdateCheckResult?
     @State private var diskCapacity: DiskCapacity?
-
-    private enum UpdateCheckResult {
-        case upToDate
-        case available(ReleaseInfoParsing.Release)
-        case failed
-    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -296,45 +289,33 @@ struct SettingsView: View {
                 .foregroundStyle(.secondary)
                 .textSelection(.enabled)
                 Button {
-                    checkForUpdates()
+                    updates.checkForUpdates()
                 } label: {
-                    if updateCheckInFlight {
-                        ProgressView()
-                            .controlSize(.mini)
-                    } else {
-                        Text(store.loc("检查更新", "Check for Updates"))
-                    }
+                    Label(store.loc("检查更新", "Check for Updates"), systemImage: "arrow.clockwise")
                 }
                 .buttonStyle(.bordered)
                 .controlSize(.small)
-                .disabled(updateCheckInFlight)
+                .disabled(!updates.canCheckForUpdates)
             }
-            switch updateCheckResult {
-            case .none:
-                EmptyView()
-            case .upToDate:
-                Label(store.loc("已是最新版本", "You're up to date"), systemImage: "checkmark.circle.fill")
-                    .font(.caption)
-                    .foregroundStyle(.green)
-            case .available(let release):
-                HStack(spacing: 6) {
-                    Label(
-                        store.loc("发现新版本 \(release.tag)", "New version \(release.tag) available"),
-                        systemImage: "arrow.down.circle.fill"
-                    )
-                    .foregroundStyle(.orange)
-                    if let url = release.url {
-                        Link(store.loc("查看", "View"), destination: url)
-                    }
-                }
-                .font(.caption)
-            case .failed:
-                Label(
-                    store.loc("检查失败，请稍后重试", "Check failed; try again later"),
-                    systemImage: "exclamationmark.triangle.fill"
+            if updates.isEnabled {
+                Toggle(
+                    store.loc("自动检查更新", "Automatically check for updates"),
+                    isOn: Binding(
+                        get: { updates.automaticallyChecks }, set: { updates.setAutomaticChecks($0) }))
+                Toggle(
+                    store.loc("自动下载更新", "Automatically download updates"),
+                    isOn: Binding(
+                        get: { updates.automaticallyDownloads }, set: { updates.setAutomaticDownloads($0) })
                 )
-                .font(.caption)
-                .foregroundStyle(.red)
+                .disabled(!updates.automaticallyChecks)
+            }
+            if updates.hasPendingRestart {
+                Button {
+                    updates.resumeInstallation()
+                } label: {
+                    Label(store.loc("安装更新并重启…", "Install Update and Restart…"), systemImage: "arrow.down.app")
+                }
+                .disabled(updates.isPreparingRestart)
             }
             Button {
                 showsFeatureOverview = true
@@ -388,23 +369,6 @@ struct SettingsView: View {
             // Single cheap resource-values read when the panel opens; no polling.
             if diskCapacity == nil {
                 diskCapacity = DiskCapacityProbe.systemVolume()
-            }
-        }
-    }
-
-    private func checkForUpdates() {
-        updateCheckInFlight = true
-        updateCheckResult = nil
-        Task {
-            defer { updateCheckInFlight = false }
-            do {
-                let release = try await UpdateChecker.fetchLatestRelease()
-                updateCheckResult =
-                    ReleaseInfoParsing.isNewer(remote: release.tag, than: AppVersionInfo.marketing)
-                    ? .available(release)
-                    : .upToDate
-            } catch {
-                updateCheckResult = .failed
             }
         }
     }

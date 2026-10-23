@@ -2,6 +2,13 @@
 
 XFinder includes the following open-source software:
 
+## Sparkle 2.10.0
+
+Copyright Sparkle contributors. Licensed under MIT with bundled component notices.
+The complete license and notices are included in `ThirdPartyLicenses/Sparkle-LICENSE.txt`.
+
+Source: <https://github.com/sparkle-project/Sparkle/tree/2.10.0>
+
 ## swift-markdown 0.8.0
 
 Copyright Swift Markdown contributors.

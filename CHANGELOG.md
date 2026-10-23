@@ -2,6 +2,17 @@
 
 Key user-visible changes to XFinder. Newest first.
 
+## [0.8.0] - Safe In-App Updates
+
+### Added
+- Sparkle update checks, optional automatic downloads, and signed update archives. Existing v0.7.1 users must manually install the first updater-enabled release once.
+- Release tools for signed/notarized upgrade candidates, isolated HTTPS upgrade acceptance, and archive signature verification.
+
+### Fixed
+- Quit, window close, and update installation protect unsaved Markdown edits, save conflicts, and ongoing file operations. Saving must finish successfully before proceeding.
+
+Release availability is determined by GitHub Releases; upgrade and performance acceptance are required before publication.
+
 ## [0.7.1] — File Creation and Column Browsing
 
 ### Added

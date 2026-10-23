@@ -28,6 +28,7 @@ private struct FileHistoryEntry {
 
 @MainActor
 final class WorkspaceStore: ObservableObject {
+    let lifecycleSafety = AppLifecycleSafety()
     @Published var workspaces: [Workspace] = []
     @Published var selectedWorkspaceID: UUID?
     @Published var statusMessage = "Ready" {
@@ -143,6 +144,8 @@ final class WorkspaceStore: ObservableObject {
         loadPaneSortOrders()
         loadSettings()
         loadAgentInboxPreferences()
+        lifecycleSafety.localize = { [weak self] zh, en in self?.loc(zh, en) ?? en }
+        lifecycleSafety.onBlocked = { [weak self] message in self?.statusMessage = message }
     }
 
     private func loadSettings() {
@@ -758,6 +761,8 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func copy(_ sourceURL: URL, to destination: PaneDestination) {
+        let operation = lifecycleSafety.beginOperation("Copy")
+        defer { lifecycleSafety.endOperation(operation) }
         do {
             let target = uniqueDestinationURL(for: sourceURL, in: destination.url)
             try FileManager.default.copyItem(at: sourceURL, to: target)
@@ -775,6 +780,8 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func copy(_ sourceURL: URL, toDirectory destinationURL: URL) {
+        let operation = lifecycleSafety.beginOperation("Copy")
+        defer { lifecycleSafety.endOperation(operation) }
         do {
             let target = uniqueDestinationURL(for: sourceURL, in: destinationURL)
             try FileManager.default.copyItem(at: sourceURL, to: target)
@@ -796,6 +803,8 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func move(_ sourceURL: URL, toDirectory destinationURL: URL, destinationName: String? = nil) {
+        let operation = lifecycleSafety.beginOperation("Move")
+        defer { lifecycleSafety.endOperation(operation) }
         do {
             guard sourceURL.deletingLastPathComponent().standardizedFileURL != destinationURL.standardizedFileURL else {
                 statusMessage = "\(sourceURL.lastPathComponent) is already in this folder"
@@ -817,6 +826,8 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func renameFile(_ sourceURL: URL, to newName: String) {
+        let operation = lifecycleSafety.beginOperation("Rename")
+        defer { lifecycleSafety.endOperation(operation) }
         let trimmedName = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedName.isEmpty, trimmedName != sourceURL.lastPathComponent else { return }
 
@@ -862,6 +873,8 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func createPaneItem(in directory: URL, named name: String, kind: PaneCreationKind) async throws -> URL {
+        let operation = lifecycleSafety.beginOperation("Create")
+        defer { lifecycleSafety.endOperation(operation) }
         do {
             let target = try await PaneCreationService.create(in: directory, name: name, kind: kind)
             registerHistory(
@@ -1027,6 +1040,8 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func moveToTrash(_ sourceURL: URL) {
+        let operation = lifecycleSafety.beginOperation("Trash")
+        defer { lifecycleSafety.endOperation(operation) }
         do {
             var resultingURL: NSURL?
             try FileManager.default.trashItem(at: sourceURL, resultingItemURL: &resultingURL)
@@ -1047,6 +1062,8 @@ final class WorkspaceStore: ObservableObject {
 
     @discardableResult
     func duplicate(_ sourceURL: URL) -> URL? {
+        let operation = lifecycleSafety.beginOperation("Duplicate")
+        defer { lifecycleSafety.endOperation(operation) }
         let target = duplicateDestinationURL(for: sourceURL)
         do {
             try FileManager.default.copyItem(at: sourceURL, to: target)
@@ -1066,6 +1083,8 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func undoLastFileOperation() {
+        let operation = lifecycleSafety.beginOperation("Undo")
+        defer { lifecycleSafety.endOperation(operation) }
         guard let entry = undoStack.popLast() else { return }
         do {
             _ = try applyHistoryOperation(entry.undo)
@@ -1084,6 +1103,8 @@ final class WorkspaceStore: ObservableObject {
     }
 
     func redoLastFileOperation() {
+        let operation = lifecycleSafety.beginOperation("Redo")
+        defer { lifecycleSafety.endOperation(operation) }
         guard let entry = redoStack.popLast(), let redo = entry.redo else { return }
         do {
             let updatedUndo = try applyHistoryOperation(redo) ?? entry.undo
@@ -1189,11 +1210,13 @@ final class WorkspaceStore: ObservableObject {
     }
 
     private func beginFileTask(id: UUID, title: String, detail: String, isCancellable: Bool) {
+        lifecycleSafety.beginOperation(title, id: id)
         fileTasks.removeAll { $0.id == id }
         fileTasks.append(FileTask(id: id, title: title, detail: detail, isCancellable: isCancellable))
     }
 
     private func finishFileTask(id: UUID) {
+        lifecycleSafety.endOperation(id)
         fileTasks.removeAll { $0.id == id }
     }
 

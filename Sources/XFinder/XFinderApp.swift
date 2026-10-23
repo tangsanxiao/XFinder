@@ -2,8 +2,10 @@ import SwiftUI
 
 @main
 struct XFinderApp: App {
+    @NSApplicationDelegateAdaptor(XFinderApplicationDelegate.self) private var applicationDelegate
     @StateObject private var store: WorkspaceStore
     @StateObject private var speechController: ReadAloudController
+    @StateObject private var updates: AppUpdateController
 
     init() {
         let store = WorkspaceStore()
@@ -16,6 +18,8 @@ struct XFinderApp: App {
         }
         _store = StateObject(wrappedValue: store)
         _speechController = StateObject(wrappedValue: speechController)
+        _updates = StateObject(wrappedValue: AppUpdateController(store: store))
+        applicationDelegate.safety = store.lifecycleSafety
     }
 
     var body: some Scene {
@@ -23,10 +27,20 @@ struct XFinderApp: App {
             ContentView()
                 .environmentObject(store)
                 .environmentObject(speechController)
+                .environmentObject(updates)
+                .task { updates.startIfNeeded() }
                 .frame(minWidth: 980, minHeight: 620)
         }
         .windowStyle(.hiddenTitleBar)
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button(store.loc("检查更新…", "Check for Updates…")) { updates.checkForUpdates() }
+                    .disabled(!updates.canCheckForUpdates)
+                if updates.hasPendingRestart {
+                    Button(store.loc("安装更新并重启…", "Install Update and Restart…")) { updates.resumeInstallation() }
+                        .disabled(updates.isPreparingRestart)
+                }
+            }
             CommandGroup(replacing: .newItem) {
                 Button("New Folder") { PaneCommandCenter.post(.newFolder) }
                     .keyboardShortcut("n", modifiers: [.command, .shift])

@@ -65,23 +65,26 @@ swift test                     # run the test suite
 
 ### Distribution
 
-`scripts/release.sh` builds, signs, zips, and writes a SHA-256 checksum into `release/`. Public releases are signed with Developer ID and notarized by Apple. Download `XFinder-*-macOS-*.zip` from Releases, unzip, and move `XFinder.app` to `/Applications`.
+See the [release runbook](docs/releasing.md) for signing, notarization and repeatable releases, and [automatic updates](docs/automatic-updates.md) for the Sparkle integration and its release acceptance requirements. Existing v0.7.1 users must manually install the first updater-enabled release once.
+
+`scripts/release.sh` builds, signs, notarizes, staples, and creates the final ZIP, SHA-256 and signed-archive appcast in `release/`. Download `XFinder-*-macOS-*.zip` from Releases, unzip, and move `XFinder.app` to `/Applications`.
 
 Local builds without signing configuration are **ad-hoc signed**. The GitHub release workflow publishes only a verified signed draft; it does not have access to your local signing keychain.
 
-For a local notarized release, install a Developer ID Application identity with its private key and Apple intermediate certificate, then store notarization credentials with `xcrun notarytool store-credentials XFinder-notary`. Run:
+For a local notarized release, configure Developer ID and the XFinder-notary profile, run `bash scripts/setup-updates.sh`, and commit reviewed sources, the public key and dependency lockfile. Then run:
 
 ```bash
-XFINDER_VERSION=0.6.1 \
+XFINDER_VERSION="<next-version>" \
+XFINDER_BUILD_NUMBER="<increasing-positive-integer>" \
 XFINDER_SIGNING_IDENTITY="Developer ID Application: Your Name (TEAM_ID)" \
 XFINDER_NOTARY_PROFILE=XFinder-notary ./scripts/release.sh
 ```
 
-The script enables Hardened Runtime with Apple Events permission, signs with a secure timestamp, submits to Apple, staples and verifies the ticket, and only then creates the final ZIP and checksum. Submission results are in `dist/notarization-result.json`; use its submission ID with `xcrun notarytool log` for failures. Certificates' private keys and notarization credentials belong in Keychain or CI secrets, never Git. Keep the bundle identifier stable across updates.
+Replace `<next-version>` before running this artifact-build command; it does not commit, push, or publish a Release. The script enables Hardened Runtime with Apple Events permission, signs with a secure timestamp, submits to Apple, staples and verifies the ticket, and only then creates the final ZIP and checksum. Submission results are in `dist/notarization-result.json`; use its submission ID with `xcrun notarytool log` for failures. Keep signing private keys and notarization credentials in the local Keychain, never Git; the current GitHub workflow only verifies artifacts. Keep the bundle identifier stable across updates.
 
 The wait is limited to five minutes; Apple continues processing after a timeout. Keep `dist/XFinder.app` unchanged and rerun the same release command with `XFINDER_NOTARY_RESUME_ID=<submission-id>` to finish without rebuilding or uploading again. The submission ID is printed and stored in `dist/notarization-submission.json`.
 
-Release sequence: commit the release changes, build and notarize that commit, push `main` and confirm CI, upload the ZIP and checksum to a draft GitHub Release targeting that commit, then push its `v*` tag. The release workflow verifies the archive checksum, version, signing team, signature, stapled ticket, and Gatekeeper acceptance before publishing the draft. Missing or invalid assets fail the workflow instead of falling back to an unsigned release. Do not change the bundled changelog after signing.
+After [real upgrade acceptance](docs/upgrade-acceptance.md), use `bash scripts/publish-release.sh <version> <notes-file>`. It verifies the acceptance receipt, pushes main, waits for CI, uploads ZIP/checksum/appcast to a draft, and then pushes the tag. The workflow verifies the exact signed, notarized archive and update signature before publishing. Missing or invalid assets fail closed. Do not modify bundled resources after signing.
 
 ### Limitations
 
@@ -153,9 +156,11 @@ swift test                     # 运行测试
 
 ### 分发
 
-`scripts/release.sh` 构建签名应用,生成 ZIP 和 SHA-256 校验文件到 `release/`;推送 `v*` 标签时,发布 workflow 验证已上传的公证版草稿后发布。从 Releases 下载 `XFinder-*-macOS-*.zip`,解压后把 `XFinder.app` 移到 `/Applications`。
+完整步骤见[本机签名、公证与发布手册](docs/releasing.md)、[自动升级说明](docs/automatic-updates.md)和[真实升级验收](docs/upgrade-acceptance.md)。每次正式发布均须通过完整升级验收；v0.7.1 用户需要手动安装首个内置更新器的版本一次。
 
-正式发布使用 Developer ID 签名和 Apple 公证。按上方 Distribution 流程,本地签名公证后上传 ZIP 和校验文件至 GitHub Release 草稿,推送版本标签后由 CI 验证并发布。未配置签名身份的本地构建仍为 ad-hoc 测试版本。
+`scripts/release.sh` 签名、公证、装订后生成 ZIP、SHA-256 和 appcast 到 `release/`。验收后通过 `scripts/publish-release.sh` 推送和发布，远端重新验证同一份归档。从 Releases 下载 ZIP，解压后把 XFinder.app 移到 /Applications。
+
+正式发布使用 Developer ID、Apple 公证和 Sparkle 更新签名；需要显式递增的 build number、公钥及真实升级验收记录。未配置签名身份的本地构建仍为 ad-hoc 测试版，自动更新关闭。
 
 ### 局限
 

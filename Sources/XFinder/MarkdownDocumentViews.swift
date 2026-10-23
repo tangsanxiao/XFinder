@@ -41,6 +41,8 @@ struct MarkdownDocumentView: View {
         .frame(minWidth: 760, minHeight: 540)
         .navigationTitle(document.url.lastPathComponent)
         .toolbar { documentToolbar }
+        .background(MarkdownWindowCloseGuard(document: document, safety: store.lifecycleSafety))
+        .onAppear { store.lifecycleSafety.register(document) }
         .task {
             document.onStatus = { [weak store] message, isError in
                 if isError {
@@ -55,7 +57,9 @@ struct MarkdownDocumentView: View {
             await watchOpenedDocument(at: document.url)
         }
         .onDisappear {
-            Task { _ = await document.save() }
+            if !document.isDirty && !document.isSaving && !document.hasExternalConflict {
+                store.lifecycleSafety.unregister(document)
+            }
         }
         .onChange(of: document.isEditable) { isEditable in
             if !isEditable { mode = .preview }

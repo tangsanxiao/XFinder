@@ -8,6 +8,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: publish-stable-release
+  cancel-in-progress: false
+
 jobs:
   build:
     name: Verify and publish notarized release
@@ -25,16 +29,9 @@ jobs:
           set -euo pipefail
           VERSION="${GITHUB_REF_NAME#v}"
           ZIP="XFinder-${VERSION}-macOS-arm64.zip"
-          gh release download "$GITHUB_REF_NAME" --dir release --pattern "$ZIP" --pattern "$ZIP.sha256"
-          cd release
-          shasum -a 256 -c "$ZIP.sha256"
-          ditto -x -k "$ZIP" verified
-          APP="verified/XFinder.app"
-          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$APP/Contents/Info.plist")" = "$VERSION"
-          codesign --verify --deep --strict --verbose=2 "$APP"
-          codesign -dv "$APP" 2>&1 | grep -Fx 'TeamIdentifier=RZF2KD932G'
-          xcrun stapler validate "$APP"
-          spctl --assess --type execute --verbose=4 "$APP"
+          gh release download "$GITHUB_REF_NAME" --dir release --pattern "$ZIP" --pattern "$ZIP.sha256" --pattern appcast.xml
+          bash scripts/verify-release.sh "$VERSION" "$GITHUB_SHA"
+          bash scripts/check-release-order.sh "$VERSION"
 
       - name: Publish verified GitHub Release
         env:

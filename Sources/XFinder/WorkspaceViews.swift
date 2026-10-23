@@ -135,7 +135,11 @@ private struct FinderLikeToolbar: View {
                     Divider()
 
                     Button {
-                        AppRelauncher.relaunch()
+                        if store.lifecycleSafety.snapshot.isSafe {
+                            AppRelauncher.relaunch()
+                        } else {
+                            store.statusMessage = store.lifecycleSafety.blockedMessage
+                        }
                     } label: {
                         Label(store.loc("重启应用（调试）", "Restart App (debug)"), systemImage: "arrow.clockwise.circle")
                             .frame(maxWidth: .infinity, alignment: .leading)

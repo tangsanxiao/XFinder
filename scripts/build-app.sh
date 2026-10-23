@@ -4,6 +4,13 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="XFinder"
 APP_DIR="$ROOT_DIR/dist/$APP_NAME.app"
+if [[ "${1:-}" == --development && $# == 1 ]]; then
+    [[ -z "${XFINDER_SIGNING_IDENTITY:-}" ]] || { echo "Development output must not use a release identity." >&2; exit 1; }
+    APP_DIR="$ROOT_DIR/dist/development/$APP_NAME.app"
+elif [[ $# != 0 ]]; then
+    echo "Usage: build-app.sh [--development]" >&2
+    exit 1
+fi
 CONTENTS_DIR="$APP_DIR/Contents"
 MACOS_DIR="$CONTENTS_DIR/MacOS"
 RESOURCES_DIR="$CONTENTS_DIR/Resources"
@@ -24,13 +31,31 @@ fi
 if [[ -z "$VERSION" ]]; then
     VERSION="0.1.0-dev"
 fi
-BUILD_NUMBER="$(git rev-list --count HEAD 2>/dev/null || echo 1)"
+BUILD_NUMBER="${XFINDER_BUILD_NUMBER:-$(git rev-list --count HEAD 2>/dev/null || true)}"
+BUILD_NUMBER="${BUILD_NUMBER:-1}"
+SOURCE_COMMIT="$(git rev-parse HEAD 2>/dev/null || true)"
+[[ "$BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]] || { echo "Build number must be a positive integer." >&2; exit 1; }
 
-swift build -c release
+UPDATE_KEY=""
+if [[ -n "${XFINDER_SIGNING_IDENTITY:-}" ]]; then
+    : "${XFINDER_BUILD_NUMBER:?Set a monotonically increasing release build number}"
+    UPDATE_KEY="$(tr -d '\r\n' < "$ROOT_DIR/Config/sparkle-public-key.txt")"
+    [[ "$UPDATE_KEY" =~ ^[A-Za-z0-9+/]{43}=$ ]] || { echo "Invalid Sparkle public key." >&2; exit 1; }
+fi
+
+BUILD_ARGS=(-c release)
+# Some managed hosts cannot nest SwiftPM's manifest sandbox inside the host sandbox.
+if [[ "${XFINDER_SWIFTPM_DISABLE_SANDBOX:-0}" == 1 ]]; then
+    BUILD_ARGS+=(--disable-sandbox)
+fi
+swift build "${BUILD_ARGS[@]}"
+source "$ROOT_DIR/scripts/sparkle-paths.sh"
 
 rm -rf "$APP_DIR"
 rm -rf "$ROOT_DIR/dist/FinderHub.app"
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
+mkdir -p "$CONTENTS_DIR/Frameworks"
+ditto "$SPARKLE_FRAMEWORK" "$CONTENTS_DIR/Frameworks/Sparkle.framework"
 
 cp ".build/release/$APP_NAME" "$MACOS_DIR/$APP_NAME"
 cp "$ROOT_DIR/Assets/XFinder.icns" "$RESOURCES_DIR/XFinder.icns"
@@ -80,6 +105,31 @@ cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 </plist>
 PLIST
 
+plutil -insert SUFeedURL -string 'https://github.com/tangsanxiao/XFinder/releases/latest/download/appcast.xml' "$CONTENTS_DIR/Info.plist"
+plutil -insert SUPublicEDKey -string "$UPDATE_KEY" "$CONTENTS_DIR/Info.plist"
+plutil -insert SUAutomaticallyUpdate -bool NO "$CONTENTS_DIR/Info.plist"
+plutil -insert SUEnableSystemProfiling -bool NO "$CONTENTS_DIR/Info.plist"
+plutil -insert SUScheduledCheckInterval -integer 86400 "$CONTENTS_DIR/Info.plist"
+plutil -insert SUVerifyUpdateBeforeExtraction -bool YES "$CONTENTS_DIR/Info.plist"
+plutil -insert XFINDERUpdatesEnabled -bool NO "$CONTENTS_DIR/Info.plist"
+plutil -insert XFINDERSourceCommit -string "$SOURCE_COMMIT" "$CONTENTS_DIR/Info.plist"
+
+# Preserve Sparkle's symlinks and helper entitlements; sign nested code before its container.
+FRAMEWORK="$CONTENTS_DIR/Frameworks/Sparkle.framework"
+if [[ -n "${XFINDER_SIGNING_IDENTITY:-}" ]]; then
+    plutil -replace XFINDERUpdatesEnabled -bool YES "$CONTENTS_DIR/Info.plist"
+    for service in "$FRAMEWORK"/Versions/B/XPCServices/*.xpc; do
+        codesign --force --options runtime --timestamp --preserve-metadata=entitlements \
+            --sign "$XFINDER_SIGNING_IDENTITY" "$service"
+    done
+    codesign --force --options runtime --timestamp --sign "$XFINDER_SIGNING_IDENTITY" "$FRAMEWORK/Versions/B/Autoupdate"
+    codesign --force --options runtime --timestamp --sign "$XFINDER_SIGNING_IDENTITY" "$FRAMEWORK/Versions/B/Updater.app"
+    codesign --force --options runtime --timestamp --sign "$XFINDER_SIGNING_IDENTITY" "$FRAMEWORK"
+else
+    # Development/CI packages never contact the update feed.
+    plutil -insert SUEnableAutomaticChecks -bool NO "$CONTENTS_DIR/Info.plist"
+fi
+
 # Ad-hoc sign so macOS will grant Apple Events automation (Import Finder
 # Windows) and per-folder privacy access. An UNSIGNED app cannot be granted
 # automation permission, so Finder import silently fails without this.
@@ -90,5 +140,7 @@ if [[ -n "${XFINDER_SIGNING_IDENTITY:-}" ]]; then
 else
     codesign --force --deep --sign - "$APP_DIR"
 fi
+
+codesign --verify --deep --strict --verbose=2 "$APP_DIR"
 
 echo "Built $APP_DIR"

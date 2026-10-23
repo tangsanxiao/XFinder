@@ -19,18 +19,41 @@ import Testing
 @Test func singleFlightSharesOneOperation() async {
     let flight = InFlightSingleFlight<Int>()
     let counter = OperationCounter()
-    async let first = flight.run(key: "repo") {
-        await counter.increment()
-        try? await Task.sleep(for: .milliseconds(80))
-        return 1
+    let started = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    let release = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
+    let first = Task {
+        await flight.run(key: "repo") {
+            await counter.increment()
+            started.continuation.yield(())
+            started.continuation.finish()
+            for await _ in release.stream { break }
+            return 1
+        }
     }
-    async let second = flight.run(key: "repo") {
+    for await _ in started.stream { break }
+    let second = await flight.joinForTesting(key: "repo", release: release.continuation) {
         await counter.increment()
         return 2
     }
-    let results = await [first, second]
+    release.continuation.finish()
+    let results = await [first.value, second]
     #expect(results == [1, 1])
     #expect(await counter.value == 1)
+}
+
+private extension InFlightSingleFlight {
+    func joinForTesting(
+        key: String, release: AsyncStream<Void>.Continuation,
+        operation: @escaping @Sendable () async -> Value
+    ) async -> Value {
+        // The actor must enter run before it can execute this queued release.
+        Task { self.releaseForTesting(release) }
+        return await run(key: key, operation: operation)
+    }
+
+    func releaseForTesting(_ continuation: AsyncStream<Void>.Continuation) {
+        continuation.yield(())
+    }
 }
 
 private actor OperationCounter {
