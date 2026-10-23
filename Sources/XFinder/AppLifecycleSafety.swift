@@ -87,24 +87,46 @@ final class AppLifecycleSafety {
         return snapshot.isSafe
     }
 
-    func prepareToQuit() async -> Bool {
+    func prepareToQuit(confirm: ((Bool) async -> Bool)? = nil) async -> Bool {
         guard !isPreparing else { return false }
         isPreparing = true
         defer { isPreparing = false }
         if snapshot.isSafe { return true }
         onBlocked?(blockedMessage)
+        let canSave = snapshot.canAttemptSave
+        let confirmed: Bool
+        if let confirm {
+            confirmed = await confirm(canSave)
+        } else {
+            confirmed = await confirmQuitWithSheet(canSave: canSave)
+        }
+        guard confirmed else { return false }
+        let saved = await saveDirtyDocuments()
+        if !saved { onBlocked?(blockedMessage) }
+        return saved
+    }
+
+    private func confirmQuitWithSheet(canSave: Bool) async -> Bool {
+        let parent =
+            NSApp.keyWindow ?? NSApp.mainWindow
+            ?? NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain })
+        guard let window = parent,
+            window.attachedSheet == nil, NSApp.modalWindow == nil
+        else { return false }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = localize("暂缓退出或更新", "Quit or Update Paused")
         alert.informativeText = blockedMessage
         alert.addButton(withTitle: localize("取消", "Cancel"))
-        if snapshot.canAttemptSave {
+        if canSave {
             alert.addButton(withTitle: localize("保存全部并继续", "Save All and Continue"))
         }
-        guard alert.runModal() == .alertSecondButtonReturn else { return false }
-        let saved = await saveDirtyDocuments()
-        if !saved { onBlocked?(blockedMessage) }
-        return saved
+        // A nested runModal loop can starve MainActor completion handlers and hide the alert in full screen.
+        return await withCheckedContinuation { continuation in
+            alert.beginSheetModal(for: window) { response in
+                continuation.resume(returning: canSave && response == .alertSecondButtonReturn)
+            }
+        }
     }
 }
 

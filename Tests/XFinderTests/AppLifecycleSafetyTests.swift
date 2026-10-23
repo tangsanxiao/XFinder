@@ -98,6 +98,62 @@ private final class QuitDocumentFixture: QuitProtectedDocument {
 }
 
 @MainActor
+@Test func quitConfirmationCancellationPreservesEditsAndAllowsRetry() async {
+    let safety = AppLifecycleSafety()
+    let document = QuitDocumentFixture()
+    document.isDirty = true
+    safety.register(document)
+    let cancelled = await safety.prepareToQuit { canSave in
+        #expect(canSave)
+        return false
+    }
+    #expect(!cancelled)
+    #expect(document.isDirty)
+    #expect(document.saves == 0)
+    #expect(await safety.prepareToQuit { _ in true })
+    #expect(document.saves == 1)
+}
+
+@MainActor
+@Test func quitConfirmationSuspendsWithoutBlockingOperationCompletionOrDuplicatingPrompt() async {
+    let safety = AppLifecycleSafety()
+    let operation = safety.beginOperation("Compress")
+    let cancelled = await safety.prepareToQuit { canSave in
+        #expect(!canSave)
+        let repeated = await safety.prepareToQuit { _ in
+            Issue.record("A pending confirmation must not be duplicated")
+            return true
+        }
+        #expect(!repeated)
+        await Task { @MainActor in safety.endOperation(operation) }.value
+        #expect(safety.snapshot.isSafe)
+        return false
+    }
+    #expect(!cancelled)
+    #expect(safety.snapshot.isSafe)
+    #expect(await safety.prepareToQuit())
+}
+
+@MainActor
+@Test func quitConfirmationRechecksWorkStartedWhileWaiting() async {
+    let safety = AppLifecycleSafety()
+    let document = QuitDocumentFixture()
+    document.isDirty = true
+    safety.register(document)
+    let operation = UUID()
+    #expect(
+        await safety.prepareToQuit { _ in
+            await Task.yield()
+            safety.beginOperation("New copy", id: operation)
+            return true
+        } == false)
+    #expect(document.isDirty)
+    #expect(document.saves == 0)
+    safety.endOperation(operation)
+    #expect(await safety.prepareToQuit { _ in true })
+}
+
+@MainActor
 @Test func realMarkdownExternalConflictBlocksQuitWithoutOverwriting() async throws {
     let base = FileManager.default.temporaryDirectory.appendingPathComponent("XFinderQuit-\(UUID())")
     try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
