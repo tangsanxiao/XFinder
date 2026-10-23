@@ -243,3 +243,64 @@ private final class QuitDocumentFixture: QuitProtectedDocument {
     #expect(store.fileTasks.isEmpty)
     #expect(FileManager.default.fileExists(atPath: source.path))
 }
+
+@MainActor
+@Test func updateRestartWaitsForSettingsDismissalAndPreservesRetry() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("XFinderRestart-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = WorkspaceStore(supportDirectory: root)
+    var dismissed = false
+    var installs = 0
+    let updater = AppUpdateController(store: store) {
+        #expect(!store.isSettingsPresented)
+        return dismissed
+    }
+    updater.postponeInstallation { installs += 1 }
+    #expect(store.isSettingsPresented)
+    await updater.preparePendingInstallation()
+    #expect(installs == 0)
+    #expect(updater.hasPendingRestart)
+    dismissed = true
+    await updater.preparePendingInstallation()
+    #expect(installs == 1)
+    #expect(!updater.hasPendingRestart)
+    await updater.preparePendingInstallation()
+    #expect(installs == 1)
+}
+
+@MainActor
+@Test func updateRestartRechecksSafetyAfterPresentationDismissal() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("XFinderRestartRace-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = WorkspaceStore(supportDirectory: root)
+    let document = QuitDocumentFixture()
+    store.lifecycleSafety.register(document)
+    var installs = 0
+    let updater = AppUpdateController(store: store) {
+        await Task.yield()
+        document.isDirty = true
+        return true
+    }
+    updater.postponeInstallation { installs += 1 }
+    await updater.preparePendingInstallation()
+    #expect(installs == 0)
+    #expect(updater.hasPendingRestart)
+    #expect(!updater.isPreparingRestart)
+}
+
+@MainActor
+@Test func updateRestartDoesNotConsumeCallbackWhileErrorIsPending() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("XFinderRestartError-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = WorkspaceStore(supportDirectory: root)
+    var installs = 0
+    let updater = AppUpdateController(store: store, waitForPresentationDismissal: { true })
+    updater.postponeInstallation { installs += 1 }
+    store.lastError = "Fixture save failure"
+    await updater.preparePendingInstallation()
+    #expect(installs == 0)
+    #expect(updater.hasPendingRestart)
+    store.lastError = nil
+    await updater.preparePendingInstallation()
+    #expect(installs == 1)
+}

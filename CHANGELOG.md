@@ -10,6 +10,7 @@ Key user-visible changes to XFinder. Newest first.
 
 ### Fixed
 - Quit, window close, and update installation protect unsaved Markdown edits, save conflicts, and ongoing file operations. Saving must finish successfully before proceeding.
+- Resuming an update dismisses Settings before requesting a restart, rechecks live safety, and preserves the retry action while an error dialog is still open.
 
 Release availability is determined by GitHub Releases; upgrade and performance acceptance are required before publication.
 

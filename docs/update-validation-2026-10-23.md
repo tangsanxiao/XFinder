@@ -4,6 +4,18 @@
 
 ## GUI 预验收
 
+### 首轮签名候选与真实升级发现
+
+候选提交 71ba138f47a65b15aeeaf8053589585150d24385 已推送，CI 39924075189 全部通过。0.8.0 / build 1000 已签名、公证 Accepted（532305bd-f149-4560-be84-1e1db56b1191）、装订并通过 Gatekeeper；原 ZIP SHA-256 为 bdfdfdd697548fc78b6999fcd948c0fd782780fd014064190526c2b586d5629d。QA 基线的公证 ID 为 52dfeaf4-f887-4bfc-b421-e592e9650d81。QA 预发布 qa-upgrade-0.8.0-71ba138f47a6 不设为 latest；正式最新版本仍是 v0.7.1。
+
+当前账户的独立安装目录 ~/Applications/XFinder-Acceptance 用于预验收，不能冒充独立账户或干净机器。实际 HTTPS 检查发现 0.8.0、关闭后可重新检查、下载及 EdDSA 校验成功，退出时替换后的包通过签名验证。512 MB 临时文件压缩期间退出被拦截。未保存 MD 和只读目录下的保存失败可暂缓安装，恢复权限后测试编辑完整写入磁盘。
+
+真实安装同时发现缺陷：从设置弹窗恢复安装时，AppKit 日志显示 App termination blocked by modal sheet；原候选需要手动关闭弹窗并退出才完成重启，因此不能发布。修复为在显式安装流程内关闭设置并最多等待约两秒，重新检查实时数据安全与错误状态后才消费安装回调；若仍有弹窗则保留重试。等待只在安装时运行，不增加常驻轮询。新增三项回归测试后完整 223 项通过（tests-modal-fix.log），需对修复后的新提交重新签名、公证和真实升级。
+
+首轮空闲采样：同一两千文件目录，60 个间隔样本，v0.7.1 平均 CPU 0.037%、末尾内存 110 MB，候选平均 CPU 0.05%、末尾内存 80 MB。旧版采样时另一个旧实例仍驻留，后已正常退出；窗口尺寸和进程环境未完全归一，因此仅作诊断，不作为性能门禁通过依据。未完成三次冷启动、多面板刷新、下载峰值以及完整性能比较。原始日志位于 dist/update-validation/perf-v0.7.1-idle.txt 和 perf-v0.8.0-idle.txt。
+
+用户确认目前只有当前账户和这一台 Mac；隔离账户、Intel/旧系统与干净机器测试尚不可执行，不得填为通过。原候选与日志保留在忽略目录 dist/update-validation/candidate-71ba138 和对应 QA 目录中，未修改公开正式包。
+
 重启 Codex 后 Finder 与 XFinder 的 Computer Use 授权已生效。现有三个用户 Markdown 窗口均显示 Saved 后才正常退出旧 App，未修改用户文档。配置备份存于忽略目录 dist/update-validation/private-state-backup，含个人配置，不得上传。
 
 开发包使用临时目录 /private/tmp/xfinder-acceptance-20261023 和独立新增的 Workspace 10 完成预验收：空 MD 正常打开；编辑后立即退出出现保护提示，取消后文字保留；临时目录只读时保存失败，Save All and Continue 不会退出；恢复测试目录权限并从外部修改文件后保存出现冲突提示，磁盘外部内容保持不变；单独关闭未保存文档会显示 Save and Close/Cancel，保存成功才关闭。测试目录权限已恢复。这些是开发包预验收，不代表正式候选 B 的真实升级或性能验收已通过。

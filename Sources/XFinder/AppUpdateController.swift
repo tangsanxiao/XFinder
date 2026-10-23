@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Foundation
 import Sparkle
@@ -17,9 +18,16 @@ final class AppUpdateController: NSObject, ObservableObject, SPUUpdaterDelegate 
     private var observations: Set<AnyCancellable> = []
     private var pendingInstall: (() -> Void)?
     private var didStart = false
+    private let waitForPresentationDismissal: @MainActor () async -> Bool
 
-    init(store: WorkspaceStore) {
+    init(
+        store: WorkspaceStore,
+        waitForPresentationDismissal: @escaping @MainActor () async -> Bool = {
+            await AppUpdateController.waitForModalPresentationToEnd()
+        }
+    ) {
         self.store = store
+        self.waitForPresentationDismissal = waitForPresentationDismissal
         super.init()
     }
 
@@ -61,27 +69,61 @@ final class AppUpdateController: NSObject, ObservableObject, SPUUpdaterDelegate 
     }
 
     func resumeInstallation() {
+        Task { await preparePendingInstallation() }
+    }
+
+    func preparePendingInstallation() async {
         guard !isPreparingRestart, let store, pendingInstall != nil else { return }
         isPreparingRestart = true
-        Task {
-            defer { isPreparingRestart = false }
-            guard await store.lifecycleSafety.prepareToQuit(), store.lifecycleSafety.snapshot.isSafe else { return }
-            let install = pendingInstall
-            pendingInstall = nil
-            hasPendingRestart = false
-            install?()
+        defer { isPreparingRestart = false }
+        guard await store.lifecycleSafety.prepareToQuit(), store.lifecycleSafety.snapshot.isSafe else { return }
+        store.isSettingsPresented = false
+        guard await waitForPresentationDismissal(), store.lastError == nil, store.lifecycleSafety.snapshot.isSafe else {
+            store.statusMessage = store.loc(
+                "请关闭提示窗口并处理未保存内容，再从 XFinder 菜单继续安装更新。",
+                "Dismiss open dialogs and resolve unsaved changes, then resume installation from the XFinder menu.")
+            return
         }
+        let install = pendingInstall
+        pendingInstall = nil
+        hasPendingRestart = false
+        install?()
+    }
+
+    // Only during an explicit install: AppKit rejects quit events while a sheet is attached.
+    static func waitForModalPresentationToEnd() async -> Bool {
+        for _ in 0..<100 {
+            guard !Task.isCancelled else { return false }
+            if !hasModalPresentation { return true }
+            do { try await Task.sleep(for: .milliseconds(20)) } catch { return false }
+        }
+        return false
+    }
+
+    private static var hasModalPresentation: Bool {
+        NSApplication.shared.modalWindow != nil
+            || NSApplication.shared.windows.contains { $0.attachedSheet != nil || $0.sheetParent != nil }
+    }
+
+    func postponeInstallation(_ installHandler: @escaping () -> Void) {
+        guard let store else { return }
+        pendingInstall = installHandler
+        hasPendingRestart = true
+        store.statusMessage = store.lifecycleSafety.blockedMessage
+        store.isSettingsPresented = true
     }
 
     func updater(
         _ updater: SPUUpdater, shouldPostponeRelaunchForUpdate item: SUAppcastItem,
         untilInvokingBlock installHandler: @escaping () -> Void
     ) -> Bool {
-        guard let store, !store.lifecycleSafety.snapshot.isSafe else { return false }
-        pendingInstall = installHandler
-        hasPendingRestart = true
-        store.statusMessage = store.lifecycleSafety.blockedMessage
-        store.isSettingsPresented = true
+        guard let store else { return false }
+        let safe = store.lifecycleSafety.snapshot.isSafe
+        guard !safe || store.isSettingsPresented || store.lastError != nil || Self.hasModalPresentation else {
+            return false
+        }
+        postponeInstallation(installHandler)
+        if safe && store.lastError == nil { resumeInstallation() }
         return true
     }
 
