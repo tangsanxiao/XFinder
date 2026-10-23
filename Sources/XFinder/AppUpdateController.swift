@@ -76,18 +76,26 @@ final class AppUpdateController: NSObject, ObservableObject, SPUUpdaterDelegate 
         guard !isPreparingRestart, let store, pendingInstall != nil else { return }
         isPreparingRestart = true
         defer { isPreparingRestart = false }
-        guard await store.lifecycleSafety.prepareToQuit(), store.lifecycleSafety.snapshot.isSafe else { return }
         store.isSettingsPresented = false
+        guard await waitForPresentationDismissal(), store.lastError == nil else {
+            reportPendingPresentation(in: store)
+            return
+        }
+        guard await store.lifecycleSafety.prepareToQuit(), store.lifecycleSafety.snapshot.isSafe else { return }
         guard await waitForPresentationDismissal(), store.lastError == nil, store.lifecycleSafety.snapshot.isSafe else {
-            store.statusMessage = store.loc(
-                "请关闭提示窗口并处理未保存内容，再从 XFinder 菜单继续安装更新。",
-                "Dismiss open dialogs and resolve unsaved changes, then resume installation from the XFinder menu.")
+            reportPendingPresentation(in: store)
             return
         }
         let install = pendingInstall
         pendingInstall = nil
         hasPendingRestart = false
         install?()
+    }
+
+    private func reportPendingPresentation(in store: WorkspaceStore) {
+        store.statusMessage = store.loc(
+            "请关闭提示窗口并处理未保存内容，再从 XFinder 菜单继续安装更新。",
+            "Dismiss open dialogs and resolve unsaved changes, then resume installation from the XFinder menu.")
     }
 
     // Only during an explicit install: AppKit rejects quit events while a sheet is attached.

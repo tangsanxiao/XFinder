@@ -332,9 +332,11 @@ private final class QuitDocumentFixture: QuitProtectedDocument {
     let document = QuitDocumentFixture()
     store.lifecycleSafety.register(document)
     var installs = 0
+    var dismissals = 0
     let updater = AppUpdateController(store: store) {
         await Task.yield()
-        document.isDirty = true
+        dismissals += 1
+        if dismissals == 2 { document.isDirty = true }
         return true
     }
     updater.postponeInstallation { installs += 1 }
@@ -342,6 +344,29 @@ private final class QuitDocumentFixture: QuitProtectedDocument {
     #expect(installs == 0)
     #expect(updater.hasPendingRestart)
     #expect(!updater.isPreparingRestart)
+}
+
+@MainActor
+@Test func updateRestartDismissesSettingsBeforePreparingDirtyDocuments() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("XFinderRestartOrder-\(UUID())")
+    defer { try? FileManager.default.removeItem(at: root) }
+    let store = WorkspaceStore(supportDirectory: root)
+    let document = QuitDocumentFixture()
+    document.isDirty = true
+    store.lifecycleSafety.register(document)
+    var dismissals = 0
+    var installs = 0
+    let updater = AppUpdateController(store: store) {
+        #expect(!store.isSettingsPresented)
+        dismissals += 1
+        // Model an autosave completing while the settings sheet is being dismissed.
+        document.isDirty = false
+        return true
+    }
+    updater.postponeInstallation { installs += 1 }
+    await updater.preparePendingInstallation()
+    #expect(dismissals == 2)
+    #expect(installs == 1)
 }
 
 @MainActor
