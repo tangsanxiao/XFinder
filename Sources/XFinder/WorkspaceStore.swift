@@ -531,7 +531,7 @@ final class WorkspaceStore: ObservableObject {
 
         workspace.directories[index].name = title
         workspace.directories[index].path = url.path
-        paneLocations[targetID] = url.path
+        updatePaneLocation(id: targetID, url: url)
         updateSelectedWorkspace(workspace)
         self.focusedPaneID = targetID
         statusMessage = "Opened \(title)"
@@ -795,6 +795,69 @@ final class WorkspaceStore: ObservableObject {
         } catch {
             lastError = error.localizedDescription
             statusMessage = "Copy failed"
+        }
+    }
+
+    func pasteFiles(_ urls: [URL], into destination: URL) async {
+        let sources = urls.filter(\.isFileURL)
+        guard !sources.isEmpty else { return }
+
+        let taskID = UUID()
+        let title = loc("正在粘贴文件…", "Pasting files…")
+        beginFileTask(id: taskID, title: title, detail: destination.path, isCancellable: false)
+        statusMessage = title
+        defer { finishFileTask(id: taskID) }
+
+        var copied = 0
+        var failures = 0
+        var firstError: String?
+        for source in sources {
+            guard !Task.isCancelled else { break }
+            do {
+                let target = try await Task.detached(priority: .userInitiated) {
+                    let folder = destination.resolvingSymlinksInPath().standardizedFileURL.path
+                    let item = source.resolvingSymlinksInPath().standardizedFileURL.path
+                    let parent = source.deletingLastPathComponent().resolvingSymlinksInPath().standardizedFileURL.path
+                    guard folder != parent else { return nil as URL? }
+                    let itemPrefix = item.hasSuffix("/") ? item : item + "/"
+                    guard folder != item, !folder.hasPrefix(itemPrefix) else {
+                        throw CocoaError(
+                            .fileWriteUnknown,
+                            userInfo: [NSLocalizedDescriptionKey: "Cannot copy a folder into itself."]
+                        )
+                    }
+                    let target = self.uniqueDestinationURL(for: source, in: destination)
+                    try FileManager.default.copyItem(at: source, to: target)
+                    return target
+                }.value
+                guard let target else { continue }
+                registerHistory(
+                    title: "Copy \(source.lastPathComponent)",
+                    undo: .remove(target),
+                    redo: .copy(from: source, to: target)
+                )
+                copied += 1
+            } catch {
+                failures += 1
+                if firstError == nil { firstError = error.localizedDescription }
+            }
+        }
+
+        if copied > 0 { fileOperationRevision += 1 }
+        if let firstError {
+            lastError = loc(
+                "已粘贴 \(copied) 项，\(failures) 项失败。\n\(firstError)",
+                "Pasted \(copied) item(s); \(failures) failed.\n\(firstError)"
+            )
+        }
+        if Task.isCancelled {
+            statusMessage = loc("粘贴已取消，已复制 \(copied) 项", "Paste cancelled after copying \(copied) item(s)")
+        } else if failures > 0 {
+            statusMessage = loc("部分或全部文件粘贴失败", "Some or all files could not be pasted")
+        } else if copied == 0 {
+            statusMessage = loc("文件已在目标文件夹中", "The files are already in the destination folder")
+        } else {
+            statusMessage = loc("已粘贴 \(copied) 项", "Pasted \(copied) item(s)")
         }
     }
 
@@ -1267,7 +1330,7 @@ final class WorkspaceStore: ObservableObject {
         return candidate
     }
 
-    private func uniqueDestinationURL(
+    nonisolated private func uniqueDestinationURL(
         for sourceURL: URL,
         in destinationDirectory: URL,
         firstDuplicateIndex: Int = 2

@@ -85,6 +85,54 @@ private func makeDir(_ url: URL) throws {
 }
 
 @MainActor
+@Test func pasteCopiesMultipleItemsIntoExplicitDestinationWithoutOverwriting() async throws {
+    let (store, root) = try makeFixture()
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let source = root.appendingPathComponent("note.txt")
+    let second = root.appendingPathComponent("picture.txt")
+    let destination = root.appendingPathComponent("right/child", isDirectory: true)
+    try makeDir(destination)
+    try writeFile(source, "original")
+    try writeFile(second)
+    let existing = destination.appendingPathComponent("note.txt")
+    try writeFile(existing, "existing")
+
+    await store.pasteFiles([source, second, existing], into: destination)
+
+    let copied = destination.appendingPathComponent("note 2.txt")
+    #expect(try String(contentsOf: copied, encoding: .utf8) == "original")
+    #expect(try String(contentsOf: existing, encoding: .utf8) == "existing")
+    #expect(FileManager.default.fileExists(atPath: destination.appendingPathComponent("picture.txt").path))
+    #expect(!FileManager.default.fileExists(atPath: destination.appendingPathComponent("note 3.txt").path))
+    #expect(store.fileOperationRevision == 1)
+    #expect(store.lifecycleSafety.snapshot.operations == 0)
+    #expect(store.fileTasks.isEmpty)
+    store.undoLastFileOperation()
+    #expect(!FileManager.default.fileExists(atPath: destination.appendingPathComponent("picture.txt").path))
+}
+
+@MainActor
+@Test func pasteRejectsRecursiveFolderCopyAndFinishesLifecycleOnFailure() async throws {
+    let (store, root) = try makeFixture()
+    defer { try? FileManager.default.removeItem(at: root) }
+
+    let parent = root.appendingPathComponent("parent", isDirectory: true)
+    let child = parent.appendingPathComponent("child", isDirectory: true)
+    try makeDir(child)
+    let alias = root.appendingPathComponent("alias")
+    try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: child)
+
+    await store.pasteFiles([parent], into: alias)
+
+    #expect(try FileManager.default.contentsOfDirectory(atPath: child.path).isEmpty)
+    #expect(store.lastError != nil)
+    #expect(store.lifecycleSafety.snapshot.operations == 0)
+    #expect(store.fileTasks.isEmpty)
+    #expect(store.fileOperationRevision == 0)
+}
+
+@MainActor
 @Test func copyUndoRedoRemovesAndRestoresCopiedFile() throws {
     let (store, root) = try makeFixture()
     defer { try? FileManager.default.removeItem(at: root) }

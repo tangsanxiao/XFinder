@@ -7,6 +7,9 @@ struct SidebarView: View {
     @State private var renameDraft = ""
     @State private var starsExpanded = true
     @State private var bookmarksExpanded = false
+    @State private var locationsExpanded = true
+    @State private var mountedLocations: [MountedLocation] = []
+    @State private var volumeRevision = 0
 
     var body: some View {
         VStack(spacing: 0) {
@@ -21,6 +24,7 @@ struct SidebarView: View {
                     }
                     workspaceSection
                     starsSection
+                    locationsSection
                     bookmarksSection
                 }
                 .padding(.top, 8)
@@ -31,6 +35,20 @@ struct SidebarView: View {
             sidebarFooter
         }
         .background(Color(nsColor: .controlBackgroundColor))
+        .task(id: volumeRevision) {
+            let locations = await MountedLocations.load()
+            guard !Task.isCancelled, locations != mountedLocations else { return }
+            mountedLocations = locations
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didMountNotification)) { _ in
+            volumeRevision += 1
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didUnmountNotification)) { _ in
+            volumeRevision += 1
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didRenameVolumeNotification)) { _ in
+            volumeRevision += 1
+        }
         .alert("Rename Workspace", isPresented: renameAlertBinding) {
             TextField("Workspace name", text: $renameDraft)
             Button("Cancel", role: .cancel) {
@@ -196,32 +214,51 @@ struct SidebarView: View {
         }
     }
 
+    @ViewBuilder
+    private var locationsSection: some View {
+        if !mountedLocations.isEmpty {
+            VStack(spacing: 6) {
+                CollapsibleSectionHeader(title: store.loc("位置", "Locations"), isExpanded: $locationsExpanded)
+
+                if locationsExpanded {
+                    ForEach(mountedLocations) { location in
+                        directoryButton(location.name, icon: "externaldrive", url: location.url)
+                    }
+                }
+            }
+        }
+    }
+
     private var bookmarksSection: some View {
         VStack(spacing: 6) {
             CollapsibleSectionHeader(title: "Bookmarks", isExpanded: $bookmarksExpanded)
 
             if bookmarksExpanded {
                 ForEach(store.systemBookmarks) { bookmark in
-                    Button {
-                        openDirectory(bookmark.url, title: bookmark.title)
-                    } label: {
-                        HStack(spacing: 8) {
-                            Image(systemName: bookmark.systemImage)
-                                .font(.system(size: 12))
-                                .frame(width: 16)
-                                .foregroundStyle(.blue)
-                            Text(bookmark.title)
-                                .lineLimit(1)
-                            Spacer()
-                        }
-                        .padding(.horizontal, 14)
-                        .frame(height: 30)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
+                    directoryButton(bookmark.title, icon: bookmark.systemImage, url: bookmark.url)
                 }
             }
         }
+    }
+
+    private func directoryButton(_ title: String, icon: String, url: URL) -> some View {
+        Button {
+            openDirectory(url, title: title)
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: icon)
+                    .font(.system(size: 12))
+                    .frame(width: 16)
+                    .foregroundStyle(.blue)
+                Text(title)
+                    .lineLimit(1)
+                Spacer()
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 30)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 
     /// Opens a sidebar directory: fills a selected "待添加" placeholder with a new

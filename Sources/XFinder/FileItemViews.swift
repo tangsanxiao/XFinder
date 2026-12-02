@@ -1,6 +1,19 @@
 import AppKit
 import SwiftUI
 
+private struct PasteFilesMenuItem: View {
+    @EnvironmentObject private var store: WorkspaceStore
+    let intoFolder: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(
+            intoFolder ? store.loc("粘贴到此文件夹", "Paste Into Folder") : store.loc("粘贴文件", "Paste Files"),
+            action: action
+        )
+    }
+}
+
 /// Shared geometry for list rows so the alternating stripe background, the
 /// selection highlight, and the row height all stay in lockstep.
 enum FileRowMetrics {
@@ -107,6 +120,7 @@ struct FileRow: View {
     let onBeginDrag: () -> Void
     let dropInto: ([NSItemProvider]) -> Bool
     let createItem: (PaneCreationKind) -> Void
+    let pasteFiles: () -> Void
     @FocusState private var isRenameFieldFocused: Bool
     @State private var isDropTargeted = false
 
@@ -203,6 +217,7 @@ struct FileRow: View {
             Divider()
 
             Button("Copy") { copyFiles() }
+            PasteFilesMenuItem(intoFolder: canBrowseInline, action: pasteFiles)
             Button("Copy Path") { copyPath() }
             if !destinations.isEmpty {
                 Menu("Copy To") {
@@ -329,6 +344,7 @@ struct IconFileCell: View {
     let onBeginDrag: () -> Void
     let dropInto: ([NSItemProvider]) -> Bool
     let createItem: (PaneCreationKind) -> Void
+    let pasteFiles: () -> Void
     @FocusState private var isRenameFieldFocused: Bool
     @State private var isDropTargeted = false
 
@@ -388,6 +404,7 @@ struct IconFileCell: View {
             Divider()
 
             Button("Copy") { copyFiles() }
+            PasteFilesMenuItem(intoFolder: canBrowseInline, action: pasteFiles)
             Button("Copy Path") { copyPath() }
             if !destinations.isEmpty {
                 Menu("Copy To") {
@@ -494,6 +511,7 @@ struct ColumnFileRow: View {
     let onBeginDrag: () -> Void
     let dropInto: ([NSItemProvider]) -> Bool
     let createItem: (PaneCreationKind) -> Void
+    let pasteFiles: () -> Void
     @FocusState private var isRenameFieldFocused: Bool
     @State private var isDropTargeted = false
 
@@ -560,6 +578,7 @@ struct ColumnFileRow: View {
             Divider()
 
             Button("Copy") { copyFiles() }
+            PasteFilesMenuItem(intoFolder: canBrowseInline, action: pasteFiles)
             Button("Copy Path") { copyPath() }
             if !destinations.isEmpty {
                 Menu("Copy To") {

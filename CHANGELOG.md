@@ -2,6 +2,12 @@
 
 Key user-visible changes to XFinder. Newest first.
 
+## [0.8.1] - External Drives and File Paste
+
+### Fixed
+- Open a mounted external drive from Locations in the sidebar. The list updates when a volume mounts, unmounts, or is renamed.
+- Paste files from the context menu in list, icon, and column views, including directly into a folder. Copies run in the background, preserve existing files with the same name, and support undo.
+
 ## [0.8.0] - Safe In-App Updates
 
 ### Added

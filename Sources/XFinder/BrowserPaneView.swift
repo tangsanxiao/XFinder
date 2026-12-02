@@ -118,8 +118,16 @@ struct BrowserPane: View {
             }
 
             if let errorMessage {
-                EmptyStateView(
-                    title: "Cannot Open Folder", systemImage: "exclamationmark.triangle", description: errorMessage)
+                VStack(spacing: 12) {
+                    EmptyStateView(
+                        title: store.loc("无法打开文件夹", "Cannot Open Folder"),
+                        systemImage: "exclamationmark.triangle",
+                        description: errorMessage
+                    )
+                    .fixedSize(horizontal: false, vertical: true)
+                    Button(store.loc("重试", "Retry")) { scheduleReload() }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 fileContent
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -260,7 +268,8 @@ struct BrowserPane: View {
                 prepareColumnDrillDown(file)
             }
         }
-        .onChange(of: root.path) { newPath in
+        .onChange(of: store.paneLocation(for: root.id)?.path ?? root.path) { newPath in
+            guard newPath != currentURL.path else { return }
             currentURL = URL(fileURLWithPath: newPath)
             backStack.removeAll()
             forwardStack.removeAll()
@@ -362,7 +371,8 @@ struct BrowserPane: View {
                     moveTo: { destination in moveTargets(of: file, to: destination) },
                     onBeginDrag: { beginDrag(file) },
                     dropInto: { providers in dropOnFolder(file.url, providers: providers) },
-                    createItem: { kind in requestCreation(kind, for: file) }
+                    createItem: { kind in requestCreation(kind, for: file) },
+                    pasteFiles: { pasteFromPasteboard(into: pasteDirectory(for: file)) }
                 )
             }
         }
@@ -439,7 +449,8 @@ struct BrowserPane: View {
                                 moveTo: { destination in moveTargets(of: row.file, to: destination) },
                                 onBeginDrag: { beginDrag(row.file) },
                                 dropInto: { providers in dropOnFolder(row.file.url, providers: providers) },
-                                createItem: { kind in requestCreation(kind, for: row.file) }
+                                createItem: { kind in requestCreation(kind, for: row.file) },
+                                pasteFiles: { pasteFromPasteboard(into: pasteDirectory(for: row.file)) }
                             )
                             .frame(width: proxy.size.width, alignment: .leading)
                             .clipped()
@@ -809,18 +820,24 @@ struct BrowserPane: View {
         store.statusMessage = "Copied \(urls.count) item\(urls.count == 1 ? "" : "s")"
     }
 
-    /// Cmd+V — copy files from the pasteboard into the current folder (works
-    /// with files copied in Finder too). Skips files already here.
-    private func pasteFromPasteboard() {
-        guard let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty else {
+    /// Read at invocation time so a copy in Finder is available without polling.
+    private func pasteFromPasteboard(into directory: URL? = nil) {
+        let options: [NSPasteboard.ReadingOptionKey: Any] = [.urlReadingFileURLsOnly: true]
+        guard let urls = NSPasteboard.general.readObjects(forClasses: [NSURL.self], options: options) as? [URL],
+            !urls.isEmpty
+        else {
+            store.lastError = store.loc("剪贴板中没有可粘贴的文件。", "There are no files to paste.")
             return
         }
         onFocus()
-        let dest = currentURL.standardizedFileURL
-        for url in urls where url.deletingLastPathComponent().standardizedFileURL != dest {
-            store.copy(url, toDirectory: currentURL)
+        let destination = directory ?? currentURL
+        Task {
+            await store.pasteFiles(urls, into: destination)
         }
-        scheduleReload()
+    }
+
+    private func pasteDirectory(for file: BrowserFileItem) -> URL {
+        PaneCreationLogic.directory(for: file.url, canBrowseInline: canBrowseInline(file))
     }
 
     private func trashSelection() {
@@ -924,6 +941,7 @@ struct BrowserPane: View {
         PaneCreationMenuItems { kind in
             requestCreation(kind, in: currentURL)
         }
+        Button(store.loc("粘贴文件", "Paste Files")) { pasteFromPasteboard() }
         Divider()
 
         Button {
@@ -1772,7 +1790,8 @@ struct BrowserPane: View {
                             moveTo: { destination in moveTargets(of: file, to: destination) },
                             onBeginDrag: { beginDrag(file) },
                             dropInto: { providers in dropOnFolder(file.url, providers: providers) },
-                            createItem: { kind in requestCreation(kind, for: file) }
+                            createItem: { kind in requestCreation(kind, for: file) },
+                            pasteFiles: { pasteFromPasteboard(into: pasteDirectory(for: file)) }
                         )
                     }
                 }
@@ -1781,6 +1800,7 @@ struct BrowserPane: View {
             .contentShape(Rectangle())
             .contextMenu {
                 PaneCreationMenuItems { kind in requestCreation(kind, in: directory) }
+                Button(store.loc("粘贴文件", "Paste Files")) { pasteFromPasteboard(into: directory) }
             }
             .onChange(of: keyboardScrollTarget) { target in
                 guard let target, source.contains(where: { $0.id == target }) else { return }
