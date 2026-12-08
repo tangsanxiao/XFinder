@@ -2203,9 +2203,12 @@ struct BrowserPane: View {
     }
 
     private func commitRename(_ file: BrowserFileItem) {
-        store.renameFile(file.url, to: renameDraft)
+        // Mouse-down, focus loss and submit can arrive for the same edit.
+        guard renamingFileID == file.id else { return }
+        let draft = renameDraft
         clearRenameState()
-        scheduleReload()
+        guard draft != file.name else { return }
+        store.renameFile(file.url, to: draft)
     }
 
     private func cancelRename() {

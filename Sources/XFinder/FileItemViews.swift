@@ -14,6 +14,89 @@ private struct PasteFilesMenuItem: View {
     }
 }
 
+private struct InlineRenameField: View {
+    @Binding var draft: String
+    var centered = false
+    let commit: () -> Void
+    let cancel: () -> Void
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        TextField("Name", text: $draft)
+            .textFieldStyle(.plain)
+            .focused($isFocused)
+            .foregroundStyle(.primary)
+            .if(centered) { $0.font(.system(size: 12)) }
+            .multilineTextAlignment(centered ? .center : .leading)
+            .frame(height: centered ? 34 : nil)
+            .padding(.horizontal, centered ? 3 : 4)
+            .background(
+                RoundedRectangle(cornerRadius: 4)
+                    .fill(Color(nsColor: .textBackgroundColor))
+            )
+            .background(InlineRenameClickObserver(onOutsideClick: commit))
+            .overlay {
+                RoundedRectangle(cornerRadius: 4)
+                    .stroke(Color.accentColor, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+            .onSubmit(commit)
+            .onExitCommand(perform: cancel)
+            .onChange(of: isFocused) { focused in
+                if !focused { commit() }
+            }
+            .onAppear {
+                // Request focus after SwiftUI installs the field in the hosting view.
+                DispatchQueue.main.async { isFocused = true }
+            }
+    }
+}
+
+private struct InlineRenameClickObserver: NSViewRepresentable {
+    let onOutsideClick: () -> Void
+
+    func makeNSView(context: Context) -> ClickView {
+        let view = ClickView()
+        view.onOutsideClick = onOutsideClick
+        return view
+    }
+
+    func updateNSView(_ nsView: ClickView, context: Context) {
+        nsView.onOutsideClick = onOutsideClick
+    }
+
+    static func dismantleNSView(_ nsView: ClickView, coordinator: ()) {
+        nsView.stop()
+    }
+
+    final class ClickView: NSView {
+        var onOutsideClick: (() -> Void)?
+        private var monitor: Any?
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stop()
+            guard window != nil else { return }
+            // AppKit may keep the field editor focused when a non-focusable view is clicked.
+            monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) {
+                [weak self] event in
+                guard let self, let window, let eventWindow = event.window else { return event }
+                if eventWindow !== window || !visibleRect.contains(convert(event.locationInWindow, from: nil)) {
+                    onOutsideClick?()
+                }
+                return event
+            }
+        }
+
+        func stop() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+        }
+    }
+}
+
 /// Shared geometry for list rows so the alternating stripe background, the
 /// selection highlight, and the row height all stay in lockstep.
 enum FileRowMetrics {
@@ -121,7 +204,6 @@ struct FileRow: View {
     let dropInto: ([NSItemProvider]) -> Bool
     let createItem: (PaneCreationKind) -> Void
     let pasteFiles: () -> Void
-    @FocusState private var isRenameFieldFocused: Bool
     @State private var isDropTargeted = false
 
     var body: some View {
@@ -191,13 +273,6 @@ struct FileRow: View {
                 dropInto(providers)
             }
         }
-        .onChange(of: isRenaming) { newValue in
-            if newValue {
-                DispatchQueue.main.async {
-                    isRenameFieldFocused = true
-                }
-            }
-        }
         .contextMenu {
             PaneCreationMenu(
                 directory: PaneCreationLogic.directory(for: file.url, canBrowseInline: canBrowseInline),
@@ -253,26 +328,7 @@ struct FileRow: View {
     @ViewBuilder
     private var nameContent: some View {
         if isRenaming {
-            TextField("Name", text: $renameDraft)
-                .textFieldStyle(.plain)
-                .focused($isRenameFieldFocused)
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 4)
-                .background(
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(Color(nsColor: .textBackgroundColor))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 4)
-                        .stroke(Color.accentColor, lineWidth: 1)
-                )
-                .onSubmit(commitRename)
-                .onExitCommand(perform: cancelRename)
-                .onChange(of: isRenameFieldFocused) { isFocused in
-                    if !isFocused, isRenaming {
-                        commitRename()
-                    }
-                }
+            InlineRenameField(draft: $renameDraft, commit: commitRename, cancel: cancelRename)
         } else {
             Text(file.name)
                 .lineLimit(1)
@@ -345,7 +401,6 @@ struct IconFileCell: View {
     let dropInto: ([NSItemProvider]) -> Bool
     let createItem: (PaneCreationKind) -> Void
     let pasteFiles: () -> Void
-    @FocusState private var isRenameFieldFocused: Bool
     @State private var isDropTargeted = false
 
     var body: some View {
@@ -376,13 +431,6 @@ struct IconFileCell: View {
         .if(canBrowseInline) { view in
             view.onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
                 dropInto(providers)
-            }
-        }
-        .onChange(of: isRenaming) { newValue in
-            if newValue {
-                DispatchQueue.main.async {
-                    isRenameFieldFocused = true
-                }
             }
         }
         .contextMenu {
@@ -437,28 +485,7 @@ struct IconFileCell: View {
     @ViewBuilder
     private var iconNameContent: some View {
         if isRenaming {
-            TextField("Name", text: $renameDraft)
-                .font(.system(size: 12))
-                .textFieldStyle(.plain)
-                .focused($isRenameFieldFocused)
-                .multilineTextAlignment(.center)
-                .frame(height: 34)
-                .padding(.horizontal, 3)
-                .background(
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(Color(nsColor: .textBackgroundColor))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 4)
-                        .stroke(Color.accentColor, lineWidth: 1)
-                )
-                .onSubmit(commitRename)
-                .onExitCommand(perform: cancelRename)
-                .onChange(of: isRenameFieldFocused) { isFocused in
-                    if !isFocused, isRenaming {
-                        commitRename()
-                    }
-                }
+            InlineRenameField(draft: $renameDraft, centered: true, commit: commitRename, cancel: cancelRename)
         } else {
             Text(file.name)
                 .font(.system(size: 12))
@@ -512,7 +539,6 @@ struct ColumnFileRow: View {
     let dropInto: ([NSItemProvider]) -> Bool
     let createItem: (PaneCreationKind) -> Void
     let pasteFiles: () -> Void
-    @FocusState private var isRenameFieldFocused: Bool
     @State private var isDropTargeted = false
 
     var body: some View {
@@ -550,13 +576,6 @@ struct ColumnFileRow: View {
         .if(canBrowseInline) { view in
             view.onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
                 dropInto(providers)
-            }
-        }
-        .onChange(of: isRenaming) { newValue in
-            if newValue {
-                DispatchQueue.main.async {
-                    isRenameFieldFocused = true
-                }
             }
         }
         .contextMenu {
@@ -611,26 +630,7 @@ struct ColumnFileRow: View {
     @ViewBuilder
     private var columnNameContent: some View {
         if isRenaming {
-            TextField("Name", text: $renameDraft)
-                .textFieldStyle(.plain)
-                .focused($isRenameFieldFocused)
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 4)
-                .background(
-                    RoundedRectangle(cornerRadius: 4)
-                        .fill(Color(nsColor: .textBackgroundColor))
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 4)
-                        .stroke(Color.accentColor, lineWidth: 1)
-                )
-                .onSubmit(commitRename)
-                .onExitCommand(perform: cancelRename)
-                .onChange(of: isRenameFieldFocused) { isFocused in
-                    if !isFocused, isRenaming {
-                        commitRename()
-                    }
-                }
+            InlineRenameField(draft: $renameDraft, commit: commitRename, cancel: cancelRename)
         } else {
             Text(file.name)
                 .lineLimit(1)
