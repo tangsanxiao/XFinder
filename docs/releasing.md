@@ -173,7 +173,7 @@ export VERIFY_DIR="$(mktemp -d /private/tmp/xfinder-release-check.XXXXXX)"
 ditto -x -k "release/$ZIP" "$VERIFY_DIR"
 codesign --verify --deep --strict --verbose=2 "$VERIFY_DIR/XFinder.app"
 codesign -dv --verbose=4 "$VERIFY_DIR/XFinder.app"
-codesign -d --entitlements - "$VERIFY_DIR/XFinder.app"
+codesign -d --xml --entitlements - "$VERIFY_DIR/XFinder.app"
 xcrun stapler validate "$VERIFY_DIR/XFinder.app"
 spctl --assess --type execute --verbose=4 "$VERIFY_DIR/XFinder.app"
 ```

@@ -25,7 +25,7 @@ SIGNING="$(codesign -dv --verbose=4 "$APP" 2>&1)"
 grep -Fx 'TeamIdentifier=RZF2KD932G' <<< "$SIGNING"
 grep -F 'runtime' <<< "$SIGNING"
 grep -F 'Timestamp=' <<< "$SIGNING"
-codesign -d --entitlements - "$APP" > "$WORK/entitlements.plist"
+codesign -d --xml --entitlements - "$APP" > "$WORK/entitlements.plist"
 [[ "$(/usr/libexec/PlistBuddy -c 'Print com.apple.security.automation.apple-events' "$WORK/entitlements.plist")" == true ]]
 xcrun stapler validate "$APP"
 spctl --assess --type execute --verbose=4 "$APP"
