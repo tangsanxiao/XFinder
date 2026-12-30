@@ -7,7 +7,19 @@ import Foundation
 enum DirectoryWatchFilter {
     static func shouldRefreshListing(_ paths: [String], watchedPath: String) -> Bool {
         if paths.isEmpty { return true }
-        return paths.contains { !isIgnorableGitMetadata($0, watchedPath: watchedPath) }
+        return paths.contains { path in
+            if path.contains(MediaDownload.stagingPrefix) {
+                // Fragment writes under our private staging folder must not repeatedly reload the pane.
+                let parts = path.split(separator: "/")
+                if parts.dropLast().contains(where: {
+                    $0.hasPrefix(MediaDownload.stagingPrefix)
+                        && UUID(uuidString: String($0.dropFirst(MediaDownload.stagingPrefix.count))) != nil
+                }) {
+                    return false
+                }
+            }
+            return !isIgnorableGitMetadata(path, watchedPath: watchedPath)
+        }
     }
 
     static func isIgnorableGitMetadata(_ path: String, watchedPath: String) -> Bool {

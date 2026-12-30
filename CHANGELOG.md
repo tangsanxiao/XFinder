@@ -2,7 +2,11 @@
 
 Key user-visible changes to XFinder. Newest first.
 
-## [0.8.1] - External Drives, File Paste, and Rename
+## [0.8.2] - Media Downloads and File Management
+
+### Added
+- Download media from a URL to a chosen folder with progress, cancellation and Reveal in Finder. Apple Silicon packages include yt-dlp, FFmpeg, ffprobe and Node.js.
+- Detect the site from the link, download audio only or cap video quality at 480p, 720p, 1080p, 1440p or 2160p.
 
 ### Fixed
 - Open a mounted external drive from Locations in the sidebar. The list updates when a volume mounts, unmounts, or is renamed.

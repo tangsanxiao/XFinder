@@ -88,6 +88,12 @@ struct XFinderApp: App {
             }
         }
 
+        Window(store.loc("媒体下载", "Media Download"), id: "media-download") {
+            MediaDownloadView(downloads: store.mediaDownloads)
+                .environmentObject(store)
+        }
+        .windowResizability(.contentSize)
+
         WindowGroup("Markdown", for: MarkdownWindowRequest.self) { $request in
             if let request {
                 MarkdownDocumentView(url: request.url, startsEditing: request.startsEditing == true)

@@ -29,6 +29,7 @@ private struct FileHistoryEntry {
 @MainActor
 final class WorkspaceStore: ObservableObject {
     let lifecycleSafety = AppLifecycleSafety()
+    let mediaDownloads = MediaDownloadController()
     @Published var workspaces: [Workspace] = []
     @Published var selectedWorkspaceID: UUID?
     @Published var statusMessage = "Ready" {

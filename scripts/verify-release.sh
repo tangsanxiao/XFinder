@@ -29,6 +29,7 @@ codesign -d --xml --entitlements - "$APP" > "$WORK/entitlements.plist"
 [[ "$(/usr/libexec/PlistBuddy -c 'Print com.apple.security.automation.apple-events' "$WORK/entitlements.plist")" == true ]]
 xcrun stapler validate "$APP"
 spctl --assess --type execute --verbose=4 "$APP"
+bash "$ROOT_DIR/scripts/verify-media-tools.sh" "$APP/Contents/Resources/MediaTools" --release
 swift "$ROOT_DIR/scripts/update-manifest.swift" verify "$APP" "$ASSETS/$ZIP" "$ASSETS/appcast.xml" \
     "$ROOT_DIR/Config/sparkle-public-key.txt"
 echo "Verified $VERSION from $COMMIT"

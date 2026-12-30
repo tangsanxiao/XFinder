@@ -63,6 +63,7 @@ cp "$ROOT_DIR/Assets/XFinder.icns" "$RESOURCES_DIR/XFinder.icns"
 cp "$ROOT_DIR/CHANGELOG.md" "$RESOURCES_DIR/CHANGELOG.md"
 cp "$ROOT_DIR/THIRD_PARTY_NOTICES.md" "$RESOURCES_DIR/THIRD_PARTY_NOTICES.md"
 cp -R "$ROOT_DIR/ThirdPartyLicenses" "$RESOURCES_DIR/ThirdPartyLicenses"
+bash "$ROOT_DIR/scripts/bundle-media-tools.sh" "$RESOURCES_DIR/MediaTools"
 
 cat > "$CONTENTS_DIR/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

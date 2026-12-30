@@ -66,6 +66,7 @@ private struct FinderLikeToolbar: View {
             // pane's own toolbar (it is pane-local, not window state). The
             // sidebar toggle now lives at the window's top-left (ContentView).
             HStack(spacing: 8) {
+                MediaDownloadButton(downloads: store.mediaDownloads)
                 layoutMenu
             }
         }

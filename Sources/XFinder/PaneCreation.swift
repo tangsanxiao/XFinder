@@ -80,6 +80,7 @@ enum PaneCreationService {
 
 struct PaneCreationMenu: View {
     @EnvironmentObject private var store: WorkspaceStore
+    @Environment(\.openWindow) private var openWindow
     let directory: URL
     var contextualFolder: Bool?
     let create: (PaneCreationKind) -> Void
@@ -89,6 +90,13 @@ struct PaneCreationMenu: View {
             Text(directory.lastPathComponent.isEmpty ? "/" : directory.lastPathComponent)
                 .help(directory.path)
             PaneCreationMenuItems(create: create)
+            Divider()
+            Button {
+                store.mediaDownloads.prepare(in: directory, explicit: true)
+                openWindow(id: "media-download")
+            } label: {
+                Label(store.loc("下载媒体到此处…", "Download Media Here…"), systemImage: "arrow.down.circle")
+            }
         } label: {
             if let contextualFolder {
                 Label(

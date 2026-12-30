@@ -80,6 +80,14 @@ bash scripts/setup-updates.sh
 
 ## 每次发布
 
+### 媒体工具
+
+带有媒体下载功能的版本只在 Apple Silicon 上打包。首次打包由 `scripts/bundle-media-tools.sh` 下载并校验固定版本的 yt-dlp 展开包、Node.js 和 FFmpeg 源码，缓存到 `.build/media-deps/`。FFmpeg/ffprobe 由 `scripts/build-media-ffmpeg.sh` 从源码编译。不要用本机其他软件的 FFmpeg 替换，尤其不要分发启用了 nonfree 的版本。工具、许可证和 FFmpeg 对应源码在 `Contents/Resources/MediaTools`。
+
+开发包与正式包都使用校验过的 2026.12.12 展开包。签名构建必须逐层签名 Python 模块及框架、yt-dlp、ffmpeg、ffprobe 和 Node，只有 Node 使用 JIT entitlement。更新任何依赖时同时更新校验、许可证及版本检查，核对最低 macOS 版本与对应源码的分发要求。
+
+在没有外部工具的环境从最终 ZIP 测试公开且允许下载的链接，至少各测一次 YouTube 和 B 站，核对选集、目录、取消与重试，并验证默认视频、限定清晰度、仅音频的输出流。用包内 ffprobe 检查流、时长，再用 ffmpeg 完整读取文件。发布检查会在 Gatekeeper 通过后运行 `scripts/verify-media-tools.sh`，不能以开发包的验证代替正式验收。
+
 以下命令在同一个正常终端会话中分段执行。每段成功后再执行下一段，任何错误都停止发布。版本 `0.8.0` 只是下一版示例，先确认未被使用。
 
 ### 1. 同步与选择版本

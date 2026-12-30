@@ -31,6 +31,14 @@ Designed and implemented with help from an LLM. It doesn't try to replace Finder
 - Starred folders and system bookmarks (Desktop, Downloads, Documents, …) in the sidebar.
 - Pane locations, sort order, view mode, and settings persist across launches; bilingual UI (English / 中文, follows the system by default).
 
+### Media download
+
+Use the download button next to Layout, or choose **+ > Download Media Here** in a pane. Paste an HTTP(S) URL, confirm the folder, and click Download. The site is detected automatically. Choose audio only or video (best available by default, with optional height limits of 480p, 720p, 1080p, 1440p or 2160p). The window can be closed and reopened during the transfer. One item is downloaded at a time; existing files are preserved. Only download media you have permission to save.
+
+The Apple Silicon app bundles yt-dlp, Node.js, FFmpeg and ffprobe. No separate installation is needed. Source-only SwiftPM runs can use [local tools](https://github.com/yt-dlp/yt-dlp/wiki/Installation). XFinder does not import browser cookies, plugins or yt-dlp configuration files. Sites may limit access or require login.
+
+The first app build fetches pinned tool archives and compiles standalone [FFmpeg](https://ffmpeg.org/) under LGPL v2.1 or later. The corresponding FFmpeg source and build script are included in `Contents/Resources/MediaTools`. See [third-party notices](THIRD_PARTY_NOTICES.md).
+
 ### AI agent workflow
 
 - **Agent Center**: one sidebar entry with Inbox and Sessions views. Inbox is a cached project-level review workbench for Claude / Codex activity, git changes, risks, decisions / todos, and commit drafts; Sessions is the transcript catalog. They share a persistent metadata-only catalog and link directly between a project and its sessions.
@@ -122,6 +130,12 @@ XFinder 把多个文件夹放进同一个窗口,让你在多个目录之间同�
 - 基于 FSEvents 的实时自动刷新;在 Finder 中显示;在目录打开终端。
 - 侧边栏收藏夹与系统书签(桌面、下载、文稿……)。
 - 面板位置、排序、视图模式与设置跨启动持久化;中英双语界面(默认跟随系统)。
+
+### 媒体下载
+
+点击布局按钮旁的下载图标，或在面板「＋」菜单选择「下载媒体到此处」。粘贴 HTTP(S) 链接，确认保存目录后点击下载。自动识别站点，默认下载最佳可用画质的视频，也可选择仅音频，或将视频高度限制在 480p、720p、1080p、1440p、2160p 以内。关闭窗口不影响正在进行的下载，可重新打开查看或取消。一次下载一项，同名文件自动编号。请只下载有权保存的媒体。
+
+Apple Silicon 应用内置 yt-dlp、Node.js、FFmpeg 和 ffprobe，无需单独安装。直接用 SwiftPM 运行源码时仍可使用本机工具。不会导入浏览器 Cookie、插件或 yt-dlp 配置文件，部分站点可能限制访问或要求登录。首次打包会下载并校验固定版本依赖，随包附带 FFmpeg 源码和构建脚本。
 
 ### AI Agent 工作流
 
