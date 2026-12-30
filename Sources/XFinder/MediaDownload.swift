@@ -244,11 +244,14 @@ enum MediaDownload {
             while copied < original.st_size {
                 try checkCancellation()
                 let count = min(1024 * 1024, Int(original.st_size - copied))
-                guard let chunk = try reader.read(upToCount: count), !chunk.isEmpty else {
-                    throw MediaDownloadError.directory
+                // Foundation can retain each read buffer until the background job returns.
+                try autoreleasepool {
+                    guard let chunk = try reader.read(upToCount: count), !chunk.isEmpty else {
+                        throw MediaDownloadError.directory
+                    }
+                    try writer.write(contentsOf: chunk)
+                    copied += Int64(chunk.count)
                 }
-                try writer.write(contentsOf: chunk)
-                copied += Int64(chunk.count)
             }
             try writer.synchronize()
             // exFAT assigns a different file ID when the first cluster is allocated.
