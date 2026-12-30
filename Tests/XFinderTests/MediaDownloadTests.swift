@@ -112,6 +112,90 @@ private struct DownloadFixture {
     }
 }
 
+@Test func mediaStorageErrorsAreDistinct() {
+    #expect(MediaDownload.failure("ERROR: Permission denied: 403.mp4") == .permission)
+    #expect(MediaDownload.failure("ERROR: No space left on device") == .diskFull)
+    #expect(MediaDownload.failure("ERROR: Operation not supported") == .incompatibleVolume)
+    #expect(MediaDownloadError.storage(EROFS) == .permission)
+    #expect(MediaDownloadError.storage(EDQUOT) == .diskFull)
+    #expect(MediaDownloadError.storage(EFBIG) == .incompatibleVolume)
+    #expect(MediaDownloadError.storage(EIO) == .directory)
+}
+
+@Test func mediaExclusiveCopyPreservesExistingItemsAndCancelsSafely() throws {
+    let fixture = try DownloadFixture("exit 0")
+    defer { fixture.clean() }
+    let fm = FileManager.default
+    let stage = fixture.folder.appendingPathComponent("stage", isDirectory: true)
+    try fm.createDirectory(at: stage, withIntermediateDirectories: false)
+    let file = stage.appendingPathComponent("clip.mp4")
+    let content = Data(repeating: 42, count: 2_100_000)
+    try content.write(to: file)
+    let old = fixture.folder.appendingPathComponent("clip.mp4")
+    try Data([1]).write(to: old)
+    let link = fixture.folder.appendingPathComponent("clip (2).mp4")
+    try fm.createSymbolicLink(at: link, withDestinationURL: old)
+    let next = fixture.folder.appendingPathComponent("clip (3).mp4")
+    #expect(throws: CancellationError.self) {
+        try MediaDownload.publish(
+            path: file.path, staging: stage, destination: fixture.folder, renameExclusive: { _, _ in ENOTSUP },
+            checkCancellation: {
+                if let attrs = try? fm.attributesOfItem(atPath: next.path),
+                    let size = attrs[.size] as? NSNumber, size.intValue > 0
+                {
+                    throw CancellationError()
+                }
+            })
+    }
+    #expect(!fm.fileExists(atPath: next.path))
+    #expect(try Data(contentsOf: file) == content)
+    let saved = try MediaDownload.publish(
+        path: file.path, staging: stage, destination: fixture.folder, renameExclusive: { _, _ in EXDEV })
+    #expect(saved == next)
+    #expect(try Data(contentsOf: saved) == content)
+    #expect(!fm.fileExists(atPath: file.path))
+    #expect(try Data(contentsOf: old) == Data([1]))
+    #expect(try fm.destinationOfSymbolicLink(atPath: link.path) == old.path)
+}
+
+@MainActor
+@Test func mediaSaveCanRetryInAnotherFolderWithoutDownloader() async throws {
+    // The first name fits, but the numbered collision suffix exceeds the volume's name limit.
+    let name = String(repeating: "a", count: 251) + ".mp4"
+    let fixture = try DownloadFixture(
+        """
+        printf new > "\(name)"
+        printf 'XF_FILE:"%s/\(name)"\\n' "$PWD"
+        """)
+    defer { fixture.clean() }
+    let fm = FileManager.default
+    let old = fixture.folder.appendingPathComponent(name)
+    try Data([1]).write(to: old)
+    let store = WorkspaceStore(supportDirectory: fixture.folder.appendingPathComponent("support"))
+    let controller = store.mediaDownloads
+    controller.link = "https://example.org/clip"
+    controller.prepare(in: fixture.folder)
+    controller.start(store: store, using: fixture.tools)
+    try await waitForDownload { !controller.running }
+    let pending = try #require(controller.pending)
+    #expect(controller.failure == .incompatibleVolume)
+    #expect(try Data(contentsOf: pending.file) == Data("new".utf8))
+    #expect(store.lifecycleSafety.snapshot.isSafe)
+    let destination = fixture.folder.appendingPathComponent("other", isDirectory: true)
+    try fm.createDirectory(at: destination, withIntermediateDirectories: false)
+    controller.destination = destination
+    controller.start(store: store, using: nil)
+    #expect(!store.lifecycleSafety.snapshot.isSafe)
+    try await waitForDownload { !controller.running }
+    let saved = try #require(controller.result)
+    #expect(saved == destination.appendingPathComponent(name))
+    #expect(try Data(contentsOf: saved) == Data("new".utf8))
+    #expect(try Data(contentsOf: old) == Data([1]))
+    #expect(!fm.fileExists(atPath: pending.staging.path))
+    #expect(controller.pending == nil && controller.failure == nil)
+    #expect(store.lifecycleSafety.snapshot.isSafe)
+}
+
 @MainActor
 private func waitForDownload(_ condition: () -> Bool) async throws {
     let deadline = ContinuousClock.now + .seconds(5)

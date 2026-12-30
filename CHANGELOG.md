@@ -2,6 +2,13 @@
 
 Key user-visible changes to XFinder. Newest first.
 
+## [0.8.3] - Save Media to External Drives
+
+### Fixed
+- Save completed downloads directly to exFAT drives without overwriting existing files.
+- Keep the completed file if saving fails. Reveal it in Finder or retry saving to another folder without downloading again.
+- Distinguish write permissions, insufficient space, unsupported file systems and filename conflicts.
+
 ## [0.8.2] - Media Downloads and File Management
 
 ### Added

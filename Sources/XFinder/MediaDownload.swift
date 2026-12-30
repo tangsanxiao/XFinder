@@ -85,6 +85,36 @@ struct MediaTools: Sendable {
 
 enum MediaDownloadError: Error, Sendable {
     case invalidLink, missingTool, directory, unavailable, unsupported, authentication, network, failed, invalidOutput
+    case permission, diskFull, incompatibleVolume, nameConflict, saveCancelled
+
+    static func storage(_ code: Int32) -> Self {
+        switch code {
+        case EACCES, EPERM, EROFS: .permission
+        case ENOSPC, EDQUOT: .diskFull
+        case ENOTSUP, EOPNOTSUPP, EFBIG, ENAMETOOLONG, EINVAL: .incompatibleVolume
+        default: .directory
+        }
+    }
+
+    static func storage(_ error: Error) -> Self {
+        let ns = error as NSError
+        if ns.domain == NSPOSIXErrorDomain { return storage(Int32(ns.code)) }
+        if let underlying = ns.userInfo[NSUnderlyingErrorKey] as? NSError, underlying.domain == NSPOSIXErrorDomain {
+            return storage(Int32(underlying.code))
+        }
+        switch (ns.domain, ns.code) {
+        case (NSCocoaErrorDomain, NSFileWriteOutOfSpaceError): return .diskFull
+        case (NSCocoaErrorDomain, NSFileWriteNoPermissionError), (NSCocoaErrorDomain, NSFileWriteVolumeReadOnlyError):
+            return .permission
+        default: return .directory
+        }
+    }
+}
+
+struct PendingMediaSave: Error {
+    let file: URL
+    let staging: URL
+    let reason: MediaDownloadError
 }
 
 struct MediaProgress: Equatable, Sendable {
@@ -121,6 +151,15 @@ enum MediaDownload {
     // Never forward extractor diagnostics to the event log: they may include signed URLs.
     static func failure(_ line: String) -> MediaDownloadError {
         let message = line.lowercased()
+        if message.contains("no space left") || message.contains("disk quota exceeded") { return .diskFull }
+        if message.contains("permission denied") || message.contains("read-only file system")
+            || message.contains("operation not permitted")
+        {
+            return .permission
+        }
+        if message.contains("operation not supported") || message.contains("file too large") {
+            return .incompatibleVolume
+        }
         if message.contains("unsupported url") { return .unsupported }
         if message.contains("sign in") || message.contains("403") || message.contains("login")
             || message.contains("cookies")
@@ -130,14 +169,17 @@ enum MediaDownload {
         if message.contains("timed out") || message.contains("network") || message.contains("connection") {
             return .network
         }
-        if message.contains("permission denied") || message.contains("no space left") { return .directory }
         if message.contains("not available") || message.contains("unavailable") || message.contains("404") {
             return .unavailable
         }
         return .failed
     }
 
-    static func publish(path: String, staging: URL, destination: URL) throws -> URL {
+    static func publish(
+        path: String, staging: URL, destination: URL,
+        renameExclusive: (String, String) -> Int32 = { renamex_np($0, $1, UInt32(RENAME_EXCL)) == 0 ? 0 : errno },
+        checkCancellation: () throws -> Void = {}
+    ) throws -> URL {
         let source = URL(fileURLWithPath: path)
         let name = source.lastPathComponent
         let ext = source.pathExtension.lowercased()
@@ -151,14 +193,79 @@ enum MediaDownload {
             attrs[.type] as? FileAttributeType == .typeRegular, (attrs[.size] as? NSNumber)?.int64Value ?? 0 > 0
         else { throw MediaDownloadError.invalidOutput }
         let base = source.deletingPathExtension().lastPathComponent
+        var copyRequired = false
         for index in 1...1000 {
+            try checkCancellation()
             let target = destination.appendingPathComponent(
                 index == 1 ? name : "\(base) (\(index)).\(source.pathExtension)")
-            // Staging is on the same volume. Never replace an item created by another writer.
-            if renamex_np(source.path, target.path, UInt32(RENAME_EXCL)) == 0 { return target }
-            if errno != EEXIST { throw MediaDownloadError.directory }
+            if !copyRequired {
+                let code = renameExclusive(source.path, target.path)
+                switch code {
+                case 0: return target
+                case EEXIST: continue
+                case ENOTSUP, EOPNOTSUPP, EXDEV, ENOSYS, EINVAL: copyRequired = true
+                default: throw MediaDownloadError.storage(code)
+                }
+            }
+            if try copyExclusive(source, to: target, checkCancellation: checkCancellation) { return target }
         }
-        throw MediaDownloadError.directory
+        throw MediaDownloadError.nameConflict
+    }
+
+    // exFAT rejects RENAME_EXCL. Reserve the destination atomically, never check-then-overwrite.
+    private static func copyExclusive(
+        _ source: URL, to target: URL, checkCancellation: () throws -> Void
+    ) throws -> Bool {
+        let input = open(source.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
+        guard input >= 0 else { throw MediaDownloadError.storage(errno) }
+        defer { close(input) }
+        var original = stat()
+        guard fstat(input, &original) == 0, original.st_mode & S_IFMT == S_IFREG, original.st_size > 0 else {
+            throw MediaDownloadError.invalidOutput
+        }
+        let output = open(target.path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard output >= 0 else {
+            if errno == EEXIST { return false }
+            throw MediaDownloadError.storage(errno)
+        }
+        let writer = FileHandle(fileDescriptor: output, closeOnDealloc: true)
+        var created = stat()
+        var complete = false
+        var closed = false
+        defer {
+            // A concurrent rename must not make cleanup delete somebody else's replacement.
+            if !closed { _ = fstat(output, &created) }
+            if !complete && matches(target, created) { unlink(target.path) }
+            if !closed { try? writer.close() }
+        }
+        let reader = FileHandle(fileDescriptor: input, closeOnDealloc: false)
+        var copied: Int64 = 0
+        do {
+            while copied < original.st_size {
+                try checkCancellation()
+                let count = min(1024 * 1024, Int(original.st_size - copied))
+                guard let chunk = try reader.read(upToCount: count), !chunk.isEmpty else {
+                    throw MediaDownloadError.directory
+                }
+                try writer.write(contentsOf: chunk)
+                copied += Int64(chunk.count)
+            }
+            try writer.synchronize()
+            // exFAT assigns a different file ID when the first cluster is allocated.
+            guard fstat(output, &created) == 0, created.st_size == copied else { throw MediaDownloadError.directory }
+            try writer.close()
+            closed = true
+            try checkCancellation()
+        } catch is CancellationError { throw CancellationError() } catch { throw MediaDownloadError.storage(error) }
+        guard matches(target, created), matches(source, original) else { throw MediaDownloadError.directory }
+        complete = true
+        unlink(source.path)
+        return true
+    }
+
+    private static func matches(_ url: URL, _ identity: stat) -> Bool {
+        var current = stat()
+        return lstat(url.path, &current) == 0 && current.st_dev == identity.st_dev && current.st_ino == identity.st_ino
     }
 }
 
@@ -193,8 +300,9 @@ final class MediaDownloadJob: @unchecked Sendable {
         do {
             try fm.createDirectory(
                 at: stage, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        } catch { throw MediaDownloadError.directory }
-        defer { try? fm.removeItem(at: stage) }
+        } catch { throw MediaDownloadError.storage(error) }
+        var retainStage = false
+        defer { if !retainStage { try? fm.removeItem(at: stage) } }
         let output = Pipe()
         try control.sync {
             guard !cancelled else { throw CancellationError() }
@@ -239,6 +347,29 @@ final class MediaDownloadJob: @unchecked Sendable {
         if control.sync(execute: { cancelled }) { throw CancellationError() }
         guard process.terminationStatus == 0 else { throw failure }
         guard let path else { throw MediaDownloadError.invalidOutput }
-        return try MediaDownload.publish(path: path, staging: stage, destination: destination)
+        do {
+            return try save(file: URL(fileURLWithPath: path), staging: stage, destination: destination)
+        } catch let pending as PendingMediaSave {
+            retainStage = true
+            throw pending
+        }
+    }
+
+    func save(file: URL, staging: URL, destination: URL) throws -> URL {
+        do {
+            let result = try MediaDownload.publish(
+                path: file.path, staging: staging, destination: destination,
+                checkCancellation: {
+                    if self.control.sync(execute: { self.cancelled }) { throw CancellationError() }
+                })
+            // On retry the user may have added files to the recovery folder. Only remove it if empty.
+            rmdir(staging.path)
+            return result
+        } catch MediaDownloadError.invalidOutput {
+            throw MediaDownloadError.invalidOutput
+        } catch {
+            let reason = error is CancellationError ? .saveCancelled : (error as? MediaDownloadError ?? .directory)
+            throw PendingMediaSave(file: file, staging: staging, reason: reason)
+        }
     }
 }
