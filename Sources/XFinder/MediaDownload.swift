@@ -1,14 +1,16 @@
 import Darwin
 import Foundation
 
-struct MediaSelection: Sendable {
-    enum Kind: Sendable { case video, audio }
-    enum Resolution: Int, CaseIterable, Sendable {
+struct MediaSelection: Sendable, Codable, Equatable {
+    enum Kind: String, Sendable, Codable { case video, audio }
+    enum FragmentCount: Int, CaseIterable, Sendable, Codable { case single = 1, standard = 4, fast = 8 }
+    enum Resolution: Int, CaseIterable, Sendable, Codable {
         case best = 0, sd = 480, hd = 720, fullHD = 1080, qhd = 1440, uhd = 2160
     }
 
     var kind: Kind = .video
     var resolution: Resolution = .best
+    var fragments: FragmentCount = .standard
 
     func arguments(hasFFmpeg: Bool) -> [String] {
         if kind == .audio {
@@ -62,10 +64,14 @@ struct MediaTools: Sendable {
     func arguments(for link: String, selection: MediaSelection = MediaSelection()) -> [String] {
         var args = [
             "--ignore-config", "--no-plugin-dirs", "--no-cache-dir", "--no-playlist", "--playlist-items", "1",
-            "--no-simulate", "--no-overwrites", "--quiet", "--no-warnings", "--progress", "--newline",
+            "--no-simulate", "--no-overwrites", "--continue", "--part", "--quiet", "--no-warnings", "--progress",
+            "--newline",
             "--progress-delta", "0.4", "--color", "never", "--socket-timeout", "20", "--retries", "3",
+            "--concurrent-fragments", String(selection.fragments.rawValue), "--buffer-size", "64K",
             "--progress-template",
-            "download:XF_PROGRESS:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s",
+            "download:XF_PROGRESS:%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s"
+                + "|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s",
+            "--print", "before_dl:XF_TRANSFER", "--progress-template", "postprocess:XF_PROCESSING",
             "--print", "after_move:XF_FILE:%(filepath)j", "--windows-filenames",
             "--output", "%(title).120B [%(id).40B].%(ext)s",
         ]
@@ -83,9 +89,10 @@ struct MediaTools: Sendable {
     }
 }
 
-enum MediaDownloadError: Error, Sendable {
+enum MediaDownloadError: String, Error, Sendable, Codable {
     case invalidLink, missingTool, directory, unavailable, unsupported, authentication, network, failed, invalidOutput
     case permission, diskFull, incompatibleVolume, nameConflict, saveCancelled
+    case rateLimited, lowSpace
 
     static func storage(_ code: Int32) -> Self {
         switch code {
@@ -111,25 +118,44 @@ enum MediaDownloadError: Error, Sendable {
     }
 }
 
-struct PendingMediaSave: Error {
+struct PendingMediaSave: Error, Codable {
     let file: URL
     let staging: URL
     let reason: MediaDownloadError
 }
 
-struct MediaProgress: Equatable, Sendable {
+struct MediaProgress: Equatable, Sendable, Codable {
     let fraction: Double?
     let speed: String?
     let eta: String?
+    let downloadedBytes: Int64?
+    let totalBytes: Int64?
+    let estimated: Bool
 
     init?(line: String) {
         let prefix = "XF_PROGRESS:"
         guard line.hasPrefix(prefix) else { return nil }
         let parts = line.dropFirst(prefix.count).split(separator: "|", omittingEmptySubsequences: false)
             .map { $0.trimmingCharacters(in: .whitespaces) }
-        guard parts.count == 3 else { return nil }
+        guard parts.count == 3 || parts.count == 6 else { return nil }
+        func bytes(_ index: Int) -> Int64? {
+            guard parts.indices.contains(index) else { return nil }
+            if let value = Int64(parts[index]), value >= 0 { return value }
+            guard let estimate = Double(parts[index]), estimate >= 0, estimate < Double(Int64.max) else { return nil }
+            return Int64(estimate)
+        }
+        downloadedBytes = bytes(3)
+        let exact = bytes(4).flatMap { $0 > 0 ? $0 : nil }
+        totalBytes = exact ?? bytes(5).flatMap { $0 > 0 ? $0 : nil }
+        estimated = exact == nil && totalBytes != nil
         let number = Double(parts[0].trimmingCharacters(in: CharacterSet(charactersIn: "%")))
-        fraction = number.flatMap { $0.isFinite ? max(0, min(1, $0 / 100)) : nil }
+        if let number, number.isFinite {
+            fraction = max(0, min(1, number / 100))
+        } else if let downloadedBytes, let totalBytes {
+            fraction = min(1, Double(downloadedBytes) / Double(totalBytes))
+        } else {
+            fraction = nil
+        }
         speed = parts[1].first?.isNumber == true ? String(parts[1].prefix(24)) : nil
         eta = parts[2].first?.isNumber == true ? String(parts[2].prefix(12)) : nil
     }
@@ -150,29 +176,7 @@ enum MediaDownload {
 
     // Never forward extractor diagnostics to the event log: they may include signed URLs.
     static func failure(_ line: String) -> MediaDownloadError {
-        let message = line.lowercased()
-        if message.contains("no space left") || message.contains("disk quota exceeded") { return .diskFull }
-        if message.contains("permission denied") || message.contains("read-only file system")
-            || message.contains("operation not permitted")
-        {
-            return .permission
-        }
-        if message.contains("operation not supported") || message.contains("file too large") {
-            return .incompatibleVolume
-        }
-        if message.contains("unsupported url") { return .unsupported }
-        if message.contains("sign in") || message.contains("403") || message.contains("login")
-            || message.contains("cookies")
-        {
-            return .authentication
-        }
-        if message.contains("timed out") || message.contains("network") || message.contains("connection") {
-            return .network
-        }
-        if message.contains("not available") || message.contains("unavailable") || message.contains("404") {
-            return .unavailable
-        }
-        return .failed
+        MediaProcessFailure(line: line, stage: .resolving, exitCode: 1).reason
     }
 
     static func publish(
@@ -277,13 +281,35 @@ final class MediaDownloadJob: @unchecked Sendable {
     private let control = DispatchQueue(label: "XFinder.media.control")
     private let process = Process()
     private var cancelled = false
+    private var paused = false
+
+    // Only signal the private group created for this job, never the app's group or a sibling downloader.
+    func setPaused(_ value: Bool) async -> Bool {
+        await withCheckedContinuation { reply in
+            control.async { [self] in
+                guard !cancelled, process.isRunning else { return reply.resume(returning: false) }
+                let pid = process.processIdentifier
+                guard pid > 1, getpgid(pid) == pid, kill(-pid, value ? SIGSTOP : SIGCONT) == 0 else {
+                    return reply.resume(returning: false)
+                }
+                paused = value
+                reply.resume(returning: true)
+            }
+        }
+    }
 
     func cancel() {
         control.async { [self] in
             cancelled = true
             guard process.isRunning else { return }
             let pid = process.processIdentifier
-            if getpgid(pid) == pid { kill(-pid, SIGTERM) } else { process.terminate() }
+            if pid > 1 && getpgid(pid) == pid {
+                kill(-pid, SIGTERM)
+                // A stopped group cannot handle termination until it continues.
+                if paused { kill(-pid, SIGCONT) }
+            } else {
+                process.terminate()
+            }
             control.asyncAfter(deadline: .now() + 3) { [self] in
                 guard process.isRunning, process.processIdentifier == pid else { return }
                 kill(getpgid(pid) == pid ? -pid : pid, SIGKILL)
@@ -294,18 +320,26 @@ final class MediaDownloadJob: @unchecked Sendable {
     func run(
         input: String, destination: URL, tools: MediaTools,
         selection: MediaSelection = MediaSelection(),
+        staging: URL? = nil,
         progress: @escaping @Sendable (MediaProgress) -> Void
     ) throws -> URL {
         guard let link = MediaDownload.validatedLink(input) else { throw MediaDownloadError.invalidLink }
         let fm = FileManager.default
-        let stage = destination.appendingPathComponent(
-            MediaDownload.stagingPrefix + UUID().uuidString, isDirectory: true)
-        do {
-            try fm.createDirectory(
-                at: stage, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
-        } catch { throw MediaDownloadError.storage(error) }
-        var retainStage = false
-        defer { if !retainStage { try? fm.removeItem(at: stage) } }
+        let stage =
+            staging
+            ?? destination.appendingPathComponent(
+                MediaDownload.stagingPrefix + UUID().uuidString, isDirectory: true)
+        guard MediaDownload.validStage(stage) else { throw MediaDownloadError.directory }
+        if fm.fileExists(atPath: stage.path) {
+            guard staging != nil, MediaDownload.safeToResume(stage) else { throw MediaDownloadError.directory }
+        } else {
+            do {
+                try fm.createDirectory(
+                    at: stage, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+            } catch { throw MediaDownloadError.storage(error) }
+        }
+        // Never recursively remove a recovered directory. Keep partial streams and fragment journals.
+        defer { rmdir(stage.path) }
         let output = Pipe()
         try control.sync {
             guard !cancelled else { throw CancellationError() }
@@ -326,7 +360,23 @@ final class MediaDownloadJob: @unchecked Sendable {
         }
 
         var path: String?
-        var failure = MediaDownloadError.failed
+        var diagnostic = ""
+        var stageName = MediaStage.resolving
+        func consume(_ line: String) {
+            if let update = MediaProgress(line: line) {
+                stageName = .transferring
+                progress(update)
+            } else if line == "XF_TRANSFER" {
+                stageName = .transferring
+            } else if line == "XF_PROCESSING" {
+                stageName = .processing
+            } else if line.hasPrefix("XF_FILE:") {
+                path = try? JSONDecoder().decode(String.self, from: Data(line.dropFirst(8).utf8))
+            } else if line.hasPrefix("ERROR:") {
+                diagnostic = String(line.prefix(4096))
+                if line.hasPrefix("ERROR: Postprocessing:") { stageName = .processing }
+            }
+        }
         var buffer = Data()
         let reader = output.fileHandleForReading
         while true {
@@ -336,26 +386,18 @@ final class MediaDownloadJob: @unchecked Sendable {
             while let end = buffer.firstIndex(of: 10) {
                 let line = String(decoding: buffer[..<end], as: UTF8.self)
                 buffer.removeSubrange(...end)
-                if let update = MediaProgress(line: line) {
-                    progress(update)
-                } else if line.hasPrefix("XF_FILE:") {
-                    path = try? JSONDecoder().decode(String.self, from: Data(line.dropFirst(8).utf8))
-                } else if line.hasPrefix("ERROR:") {
-                    failure = MediaDownload.failure(line)
-                }
+                consume(line)
             }
             if buffer.count > 32768 { buffer.removeAll() }
         }
+        if !buffer.isEmpty { consume(String(decoding: buffer, as: UTF8.self)) }
         process.waitUntilExit()
         if control.sync(execute: { cancelled }) { throw CancellationError() }
-        guard process.terminationStatus == 0 else { throw failure }
-        guard let path else { throw MediaDownloadError.invalidOutput }
-        do {
-            return try save(file: URL(fileURLWithPath: path), staging: stage, destination: destination)
-        } catch let pending as PendingMediaSave {
-            retainStage = true
-            throw pending
+        guard process.terminationStatus == 0 else {
+            throw MediaProcessFailure(line: diagnostic, stage: stageName, exitCode: process.terminationStatus)
         }
+        guard let path else { throw MediaDownloadError.invalidOutput }
+        return try save(file: URL(fileURLWithPath: path), staging: stage, destination: destination)
     }
 
     func save(file: URL, staging: URL, destination: URL) throws -> URL {

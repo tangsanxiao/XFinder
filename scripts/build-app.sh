@@ -4,11 +4,16 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 APP_NAME="XFinder"
 APP_DIR="$ROOT_DIR/dist/$APP_NAME.app"
-if [[ "${1:-}" == --development && $# == 1 ]]; then
+if [[ $# == 1 && ( "${1:-}" == --development || "${1:-}" == --development-isolated ) ]]; then
     [[ -z "${XFINDER_SIGNING_IDENTITY:-}" ]] || { echo "Development output must not use a release identity." >&2; exit 1; }
     APP_DIR="$ROOT_DIR/dist/development/$APP_NAME.app"
+    if [[ "$1" == --development-isolated ]]; then
+        mkdir -p "$ROOT_DIR/dist"
+        PREVIEW="$(mktemp -d "$ROOT_DIR/dist/preview.XXXXXXXX")"
+        APP_DIR="$PREVIEW/$APP_NAME.app"
+    fi
 elif [[ $# != 0 ]]; then
-    echo "Usage: build-app.sh [--development]" >&2
+    echo "Usage: build-app.sh [--development | --development-isolated]" >&2
     exit 1
 fi
 CONTENTS_DIR="$APP_DIR/Contents"
@@ -52,7 +57,7 @@ swift build "${BUILD_ARGS[@]}"
 source "$ROOT_DIR/scripts/sparkle-paths.sh"
 
 rm -rf "$APP_DIR"
-rm -rf "$ROOT_DIR/dist/FinderHub.app"
+if [[ "${1:-}" != --development-isolated ]]; then rm -rf "$ROOT_DIR/dist/FinderHub.app"; fi
 mkdir -p "$MACOS_DIR" "$RESOURCES_DIR"
 mkdir -p "$CONTENTS_DIR/Frameworks"
 ditto "$SPARKLE_FRAMEWORK" "$CONTENTS_DIR/Frameworks/Sparkle.framework"

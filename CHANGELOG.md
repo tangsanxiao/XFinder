@@ -2,6 +2,14 @@
 
 Key user-visible changes to XFinder. Newest first.
 
+## [0.8.4] - Resumable Download Queues and Diagnostics
+
+### Added
+- Inspect the latest 200 download attempts, including failure stage and HTTP status when available. Retry transient network failures twice using retained files and warn before disk space runs out.
+- Restore the last download queue after relaunch, keep resumable partial files, pause after the current item, and reuse verified local downloads.
+- Paste multiple media URLs and download them in order. Duplicate URLs and YouTube timestamps for the same video are merged. Retry individual items or all unfinished downloads without repeating successful ones.
+- Pause and resume transfers, skip the current item, and see queue outcomes separately from current-stream size, speed and ETA. Configure parallel fragments for supported streams.
+
 ## [0.8.3] - Save Media to External Drives
 
 ### Fixed

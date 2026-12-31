@@ -33,7 +33,15 @@ Designed and implemented with help from an LLM. It doesn't try to replace Finder
 
 ### Media download
 
+**Download Log** shows up to 200 recent attempts across queues, including stage, timestamp, HTTP status when available and available space at the start. The info icon on a task with failures filters the log to that task. Diagnostic entries contain no raw tool output, paths or URLs. The active queue itself still stores URLs for recovery. After the downloader's own retries, XFinder retries transient network failures after 3 and 10 seconds in the same working folder. It does not automatically retry login, rate limiting, processing or storage failures. A low-space warning appears below 8 GiB or if the estimated remaining stream exceeds available space minus a 256 MiB reserve. Below 256 MiB, new transfers stop until space is freed or the folder is changed.
+
+The last queue is stored locally in Application Support/XFinder/MediaDownloads (including its URLs). Open Media Download to restore it; nothing restarts automatically. Stop Queue retains partial files for supported servers; Pause after this item waits for a safe task boundary. Resume is best effort if a server rejects byte ranges or changes streams. Existing downloads are reused by media identity, type and resolution while the recorded file, size and modification date still match. New Download replaces the active queue, not the completion history.
+
 Use the download button next to Layout, or choose **+ > Download Media Here** in a pane. Paste an HTTP(S) URL, confirm the folder, and click Download. The site is detected automatically. Choose audio only or video (best available by default, with optional height limits of 480p, 720p, 1080p, 1440p or 2160p). The window can be closed and reopened during the transfer. One item is downloaded at a time; existing files are preserved. Only download media you have permission to save.
+
+For a batch, paste up to 100 URLs (64 KB total), one per line. XFinder merges duplicate URLs and downloads the full YouTube video once even if the timestamps differ. Tasks run in first-seen order with the same settings. A failed download does not block the next one. Retry individual items or all unfinished tasks; a retained file only needs to be saved again.
+
+Pause and resume an active transfer in the same session. A paused job still blocks app updates. Skip stops only the current download and advances to the next item; skipped items require individual retry. Queue progress counts saved, failed and skipped tasks, not bytes. The separate byte counter is for the current stream and may restart when audio follows video. Supported fragmented DASH/HLS downloads use four parallel fragments by default (choose 1, 4 or 8). Direct streams may not benefit. Apple Music and some album links show an advisory without a network preflight.
 
 The Apple Silicon app bundles yt-dlp, Node.js, FFmpeg and ffprobe. No separate installation is needed. Source-only SwiftPM runs can use [local tools](https://github.com/yt-dlp/yt-dlp/wiki/Installation). XFinder does not import browser cookies, plugins or yt-dlp configuration files. Sites may limit access or require login.
 
@@ -133,7 +141,15 @@ XFinder 把多个文件夹放进同一个窗口,让你在多个目录之间同�
 
 ### 媒体下载
 
+「下载诊断」保留最近 200 条尝试记录，包含时间、阶段、可识别的 HTTP 状态码和开始时的磁盘空间。点击有过失败记录的任务旁的信息图标可筛选该项。诊断记录不保存原始报错、路径或链接；当前队列仍需保存链接以便恢复。工具自身重试后若仍遇到临时网络错误，XFinder 会在 3 秒、10 秒后各重试一次，复用同一工作目录。登录限制、限流、媒体处理和存储错误不会自动重试。可用空间不足 8 GiB 或当前流预计剩余量超过可用空间减去 256 MiB 时显示预警；低于 256 MiB 时停止启动新任务，请释放空间或更换目录。
+
+最后一批任务（含链接）保存在本机 Application Support/XFinder/MediaDownloads 中。重新打开媒体下载窗口会恢复队列，不会自动联网。停止队列会保留未完成文件；也可以选择完成当前项后暂停。服务器不支持断点或更换媒体流时，续传不能保证。历史按媒体标识、类型和画质匹配，原文件存在且大小和修改时间一致才会复用。「新下载」会替换当前队列，保留完成记录。
+
 点击布局按钮旁的下载图标，或在面板「＋」菜单选择「下载媒体到此处」。粘贴 HTTP(S) 链接，确认保存目录后点击下载。自动识别站点，默认下载最佳可用画质的视频，也可选择仅音频，或将视频高度限制在 480p、720p、1080p、1440p、2160p 以内。关闭窗口不影响正在进行的下载，可重新打开查看或取消。一次下载一项，同名文件自动编号。请只下载有权保存的媒体。
+
+批量下载时，每行粘贴一个链接，最多 100 条、合计 64 KB。相同链接自动合并；同一 YouTube 视频即使起播时间不同，也只下载一次完整视频。任务按首次出现的顺序执行，共用下载设置。单项失败不影响后续任务，可以单独重试，也可以重试全部未完成项。已下载但保存失败的文件仅重试保存。
+
+传输期间可以暂停，在本次运行中继续。暂停时仍会阻止应用升级。跳过只停止当前下载，随后执行下一项；跳过的项目只能单独重试。队列进度按已处理项（成功、失败、跳过）计算，字节数只对应当前流，视频切换到音频时可能重新计数。支持分片的 DASH/HLS 流默认并行下载 4 个分片，可选 1、4 或 8 路；普通直连不一定受益。对 Apple Music 和部分专辑页会在本地提示可能不支持，不提前联网探测。
 
 Apple Silicon 应用内置 yt-dlp、Node.js、FFmpeg 和 ffprobe，无需单独安装。直接用 SwiftPM 运行源码时仍可使用本机工具。不会导入浏览器 Cookie、插件或 yt-dlp 配置文件，部分站点可能限制访问或要求登录。首次打包会下载并校验固定版本依赖，随包附带 FFmpeg 源码和构建脚本。
 

@@ -29,7 +29,7 @@ private struct FileHistoryEntry {
 @MainActor
 final class WorkspaceStore: ObservableObject {
     let lifecycleSafety = AppLifecycleSafety()
-    let mediaDownloads = MediaDownloadController()
+    let mediaDownloads: MediaDownloadController
     @Published var workspaces: [Workspace] = []
     @Published var selectedWorkspaceID: UUID?
     @Published var statusMessage = "Ready" {
@@ -119,6 +119,7 @@ final class WorkspaceStore: ObservableObject {
         let support =
             supportDirectory ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
         let directory = support.appendingPathComponent("XFinder", isDirectory: true)
+        mediaDownloads = MediaDownloadController(directory: directory)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         persistenceURL = directory.appendingPathComponent("workspaces.json")
         starsURL = directory.appendingPathComponent("stars.json")
