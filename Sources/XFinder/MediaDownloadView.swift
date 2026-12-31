@@ -888,31 +888,44 @@ struct MediaDownloadView: View {
         }
     }
 
+    private func streamSize(_ progress: MediaProgress) -> String? {
+        guard let bytes = progress.downloadedBytes else { return nil }
+        var label = store.loc("当前流：", "Current stream: ")
+        label += ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+        if let total = progress.totalBytes {
+            label += progress.estimated ? " / ≈" : " / "
+            label += ByteCountFormatter.string(fromByteCount: total, countStyle: .file)
+        }
+        return label
+    }
+
+    private func progressHeader(_ progress: MediaProgress?) -> some View {
+        HStack {
+            if isQueue, let index = downloads.currentIndex { Text("#\(index + 1)") }
+            Text(currentStatus)
+            Spacer()
+            if downloads.controlState == .active && progress?.fraction != 1 && downloads.retrySeconds == nil {
+                if let speed = progress?.speed { Text(speed) }
+                if let eta = progress?.eta { Text(store.loc("剩余 ", "ETA ") + eta) }
+            }
+            if let fraction = progress?.fraction { Text(fraction, format: .percent) }
+        }.monospacedDigit()
+    }
+
+    private var runningStatus: some View {
+        let progress = downloads.progress
+        return VStack(alignment: .leading, spacing: 8) {
+            progressHeader(progress)
+            ProgressView(value: progress?.fraction, total: 1).progressViewStyle(.linear)
+            if let progress, let size = streamSize(progress) {
+                Text(size).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            }
+        }
+    }
+
     @ViewBuilder private var status: some View {
         if downloads.running {
-            VStack(alignment: .leading, spacing: 8) {
-                let p = downloads.progress
-                HStack {
-                    if isQueue, let index = downloads.currentIndex { Text("#\(index + 1)") }
-                    Text(currentStatus)
-                    Spacer()
-                    if downloads.controlState == .active && p?.fraction != 1 && downloads.retrySeconds == nil {
-                        if let speed = p?.speed { Text(speed) }
-                        if let eta = p?.eta { Text(store.loc("剩余 ", "ETA ") + eta) }
-                    }
-                    if let fraction = p?.fraction { Text(fraction, format: .percent) }
-                }.monospacedDigit()
-                ProgressView(value: p?.fraction, total: 1).progressViewStyle(.linear)
-                if let p, let bytes = p.downloadedBytes {
-                    let size = ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
-                    let total = p.totalBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) }
-                    Text(
-                        store.loc("当前流：", "Current stream: ") + size
-                            + (total.map { " / " + (p.estimated ? "≈" : "") + $0 } ?? "")
-                    )
-                    .font(.caption).monospacedDigit().foregroundStyle(.secondary)
-                }
-            }
+            runningStatus
         } else if let file = downloads.result {
             Label(file.lastPathComponent, systemImage: "checkmark.circle.fill")
                 .foregroundStyle(.green).lineLimit(2).truncationMode(.middle).help(file.path)
