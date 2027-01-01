@@ -2,6 +2,13 @@
 
 Key user-visible changes to XFinder. Newest first.
 
+## [0.8.5] - Media CLI and Shared Download Queues
+
+### Added
+- Use the bundled `xfinder media` CLI for headless downloads with named jobs, resumable queues, verified history, stream checks, JSON status and optional JSONL progress.
+- Add links to the running app from Terminal or Codex. Pause, resume, skip, cancel or retry failures from either interface without replacing the existing queue.
+- Link the launcher in XFinder.app/Contents/Resources to your PATH once. It follows future app updates without a source checkout.
+
 ## [0.8.4] - Resumable Download Queues and Diagnostics
 
 ### Added

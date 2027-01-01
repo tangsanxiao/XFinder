@@ -66,6 +66,7 @@ cp ".build/release/$APP_NAME" "$MACOS_DIR/$APP_NAME"
 cp "$ROOT_DIR/Assets/XFinder.icns" "$RESOURCES_DIR/XFinder.icns"
 # Bundled so the in-app "What's New" panel can show it.
 cp "$ROOT_DIR/CHANGELOG.md" "$RESOURCES_DIR/CHANGELOG.md"
+install -m 755 "$ROOT_DIR/scripts/xfinder" "$RESOURCES_DIR/xfinder"
 cp "$ROOT_DIR/THIRD_PARTY_NOTICES.md" "$RESOURCES_DIR/THIRD_PARTY_NOTICES.md"
 cp -R "$ROOT_DIR/ThirdPartyLicenses" "$RESOURCES_DIR/ThirdPartyLicenses"
 bash "$ROOT_DIR/scripts/bundle-media-tools.sh" "$RESOURCES_DIR/MediaTools"

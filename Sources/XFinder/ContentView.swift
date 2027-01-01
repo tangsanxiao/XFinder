@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @EnvironmentObject private var store: WorkspaceStore
+    @Environment(\.openWindow) private var openWindow
     @StateObject private var tooltip = TooltipCenter()
     @StateObject private var networkDiagnostics = NetworkDiagnosticsController()
     @StateObject private var tokenUsage = TokenUsageController()
@@ -68,6 +69,9 @@ struct ContentView: View {
         }
         .ignoresSafeArea(.container, edges: .top)
         .background(WindowChromeConfigurator())
+        .task {
+            await store.mediaDownloads.startBridge(store: store) { [openWindow] in openWindow(id: "media-download") }
+        }
         .sheet(isPresented: settingsBinding) {
             SettingsView(onClose: { store.isSettingsPresented = false })
         }

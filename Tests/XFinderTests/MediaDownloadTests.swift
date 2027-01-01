@@ -3,6 +3,142 @@ import Testing
 
 @testable import XFinder
 
+@Test func mediaCLIArgumentsAreBoundedAndExplicit() throws {
+    let link = "https://youtu.be/IsHZRagAdqQ?t=20"
+    let command = try MediaCommand.parse([
+        "download", link, link, "--quality", "1080p", "--dest", "/tmp", "--job", "daily-1", "--jsonl",
+    ])
+    #expect(command.standalone && command.selection.resolution == .fullHD && command.jsonLines)
+    #expect(MediaDownloadBatch(command.input).duplicates == 1)
+    for args in [
+        ["download", link], ["download", link, "--dest", ""], ["enqueue", "file:///tmp", "--dest", "/tmp"],
+        ["download", link, "--dest", "/tmp", "--type", "audio", "--quality", "1080"],
+        ["download", link, "--dest", "/tmp", "--exec", "echo"],
+        ["status", "--job", "../bad"], ["resume", "--dest", "/tmp"], ["probe", link, link],
+        ["pause", link], ["enqueue", link, "--dest", "/tmp", "--dest", "/tmp"],
+    ] {
+        #expect(throws: MediaCommandError.self) { try MediaCommand.parse(args) }
+    }
+    let fixture = try DownloadFixture("exit 1")
+    defer { fixture.clean() }
+    let file = fixture.folder.appendingPathComponent("input.txt")
+    try Data(repeating: 65, count: 65537).write(to: file)
+    #expect(throws: MediaCommandError.invalidInput) {
+        try MediaCommand.parse(["download", "--input", file.path, "--dest", "/tmp"])
+    }
+}
+
+@MainActor
+@Test func mediaCLIAppendsToLiveQueueOnlyOnceWithoutChangingOptionsOrLeakingLinks() async throws {
+    let fixture = try DownloadFixture(
+        #"""
+        for link in "$@"; do :; done
+        if [ ! -f ../started ]; then
+            touch ../started
+            echo 'XF_PROGRESS:10%|2MiB/s|00:04'
+            while [ ! -f ../release ]; do sleep 0.05; done
+        fi
+        printf '%s' "$link" > media.mp4
+        printf 'XF_FILE:"%s/media.mp4"\n' "$PWD"
+        """#)
+    defer { fixture.clean() }
+    let support = fixture.folder.appendingPathComponent("support")
+    let store = WorkspaceStore(supportDirectory: support)
+    let controller = store.mediaDownloads
+    defer { if controller.running { controller.cancel() } }
+    func send(_ request: MediaCommand) async -> MediaReply {
+        await controller.handle(request, store: store, using: fixture.tools)
+    }
+    let first = MediaCommand(
+        action: .enqueue, input: "https://example.org/first?private=signed", path: fixture.folder.path)
+    controller.link = "unsaved draft"
+    #expect(await send(first).error == .unsavedInput)
+    controller.link = ""
+    #expect(await send(first).added == 1)
+    try await waitForDownload { controller.canTogglePause }
+    #expect(!store.lifecycleSafety.snapshot.isSafe)
+    #expect(await send(MediaCommand(action: .pause)).paused == true)
+    let second = MediaCommand(
+        action: .enqueue, input: first.input + "\nhttps://example.org/second", path: fixture.folder.path)
+    let reply = await send(second)
+    #expect(reply.added == 1 && reply.duplicates == 1 && reply.total == 2 && reply.paused == true)
+    #expect(await send(second).added == 0)
+    var conflict = second
+    conflict.selection.kind = .audio
+    #expect(await send(conflict).error == .queueConflict)
+    #expect(controller.selection.kind == .video)
+    let json = try JSONEncoder().encode(reply)
+    #expect(!String(decoding: json, as: UTF8.self).contains("signed"))
+    try Data().write(to: fixture.folder.appendingPathComponent("release"))
+    #expect(await send(MediaCommand(action: .resume)).paused == false)
+    try await waitForDownload { !controller.running }
+    #expect(store.lifecycleSafety.snapshot.isSafe)
+    #expect(controller.completedCount == 2)
+    #expect(controller.items.map(\.diagnosticID) == reply.items?.map(\.id))
+    let disk = support.appendingPathComponent("XFinder/MediaDownloads/queue.json")
+    let saved = try #require(try JSONSerialization.jsonObject(with: Data(contentsOf: disk)) as? [String: Any])
+    #expect((saved["history"] as? [Any])?.count == 2)
+}
+
+@MainActor
+@Test func mediaCLIOnlyRetriesFailuresAndReusesVerifiedOutput() async throws {
+    let fixture = try DownloadFixture(
+        #"""
+        for link in "$@"; do :; done
+        if [ "$link" = https://example.org/fail ] && [ ! -f "$0.retry" ]; then
+            touch "$0.retry"
+            echo 'ERROR: Unsupported URL'
+            exit 1
+        fi
+        echo test > result.mp4
+        printf 'XF_FILE:"%s/result.mp4"\n' "$PWD"
+        """#)
+    defer { fixture.clean() }
+    let store = MediaCLI()
+    let controller = MediaDownloadController(directory: fixture.folder)
+    func send(_ request: MediaCommand) async -> MediaReply {
+        await controller.handle(request, store: store, using: fixture.tools)
+    }
+    var command = MediaCommand(
+        action: .download, input: "https://example.org/one\nhttps://example.org/fail", path: fixture.folder.path)
+    #expect(await send(command).added == 2)
+    await controller.worker?.value
+    #expect(controller.summary.failed == 1)
+    let first = controller.items.first?.result
+    #expect(first != nil)
+    #expect(await send(MediaCommand(action: .retry)).error == nil)
+    await controller.worker?.value
+    #expect(controller.completedCount == 2 && controller.items.first?.result == first)
+    #expect(await send(command).items?.allSatisfy(\.reused) == true)
+    await controller.worker?.value
+    let folder = fixture.folder.appendingPathComponent("different")
+    command.path = folder.path
+    #expect(await send(command).error == .invalidDestination)
+    #expect(!FileManager.default.fileExists(atPath: folder.path))
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    #expect(await send(command).added == 2)
+    await controller.worker?.value
+    #expect(
+        controller.items.allSatisfy {
+            !$0.reused && $0.result?.deletingLastPathComponent().path == folder.standardizedFileURL.path
+        })
+}
+
+@MainActor
+@Test func mediaCLISocketRoundTripsAndRefusesSecondOwner() async throws {
+    let job = UUID().uuidString.lowercased()
+    let connection = try MediaSocket(standalone: true, job: job) { request in
+        MediaReply(event: request.action.rawValue, completed: 7)
+    }
+    defer { withExtendedLifetime(connection) {} }
+    #expect(throws: MediaCommandError.busy) {
+        try MediaSocket(standalone: true, job: job) { _ in MediaReply() }
+    }
+    let request = try MediaCommand.parse(["status", "--job", job])
+    let reply = try await Task.detached { try MediaSocket.request(request) }.value
+    #expect(reply.completed == 7 && reply.event == "status")
+}
+
 @Test func packagedMediaToolsPreferBundledSetAndRejectMissingComponents() throws {
     let fixture = try DownloadFixture("exit 0")
     defer { fixture.clean() }

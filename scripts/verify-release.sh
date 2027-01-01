@@ -30,6 +30,15 @@ codesign -d --xml --entitlements - "$APP" > "$WORK/entitlements.plist"
 xcrun stapler validate "$APP"
 spctl --assess --type execute --verbose=4 "$APP"
 bash "$ROOT_DIR/scripts/verify-media-tools.sh" "$APP/Contents/Resources/MediaTools" --release
+if ruby -e 'exit((ARGV.first.split(".").map(&:to_i) <=> [0,8,5]) >= 0)' "$VERSION"; then
+    CLI="$APP/Contents/Resources/xfinder"
+    [[ -x "$CLI" ]]
+    cmp "$ROOT_DIR/scripts/xfinder" "$CLI"
+    PATH=/usr/bin:/bin "$CLI" media doctor | ruby -rjson -e '
+      r = JSON.parse(STDIN.read)
+      abort("Invalid XFinder CLI toolchain") unless r["event"] == "doctor" && %w[bundled ffmpeg node].all? { |k| r[k] == true }
+    '
+fi
 swift "$ROOT_DIR/scripts/update-manifest.swift" verify "$APP" "$ASSETS/$ZIP" "$ASSETS/appcast.xml" \
     "$ROOT_DIR/Config/sparkle-public-key.txt"
 echo "Verified $VERSION from $COMMIT"

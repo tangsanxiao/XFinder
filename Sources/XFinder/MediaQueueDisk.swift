@@ -126,7 +126,7 @@ actor MediaQueueDisk {
     }
 
     private func key(_ item: MediaQueueItem, _ selection: MediaSelection) -> String {
-        let identity = MediaDownloadBatch.youtubeVideo(item.link).map { "youtube:" + $0.id } ?? item.link
+        let identity = MediaDownloadBatch.identity(item.link)
         let height = selection.kind == .audio ? 0 : selection.resolution.rawValue
         return Data(SHA256.hash(data: Data("\(selection.kind.rawValue):\(height):\(identity)".utf8)))
             .base64EncodedString()
@@ -258,15 +258,23 @@ actor MediaQueueDisk {
         }
     }
 
-    func begin(_ snapshot: MediaQueueSnapshot, indices: [Int]) throws -> [MediaQueueItem] {
+    func begin(
+        _ snapshot: MediaQueueSnapshot, indices: [Int], requireDestination: Bool = false
+    ) throws -> [MediaQueueItem] {
         try acquire()
         guard document.queue?.legacyPID == nil else { throw Problem.legacyRunning }
         var next = snapshot
         for i in indices where next.items[i].pending == nil {
             let identity = key(next.items[i], next.selection)
-            if let hit = document.history.last(where: { $0.key == identity }), hit.stillPresent {
+            if let hit = document.history.last(where: { $0.key == identity }), hit.stillPresent,
+                !requireDestination
+                    || hit.file.deletingLastPathComponent().standardizedFileURL.path
+                        == next.destination.standardizedFileURL.path
+            {
                 next.items[i].state = .completed(hit.file)
                 next.items[i].reused = true
+                next.items[i].checkpoint = nil
+                next.items[i].staging = nil
             } else if next.items[i].staging == nil
                 || (next.items[i].checkpoint == nil
                     && next.items[i].staging.map { !FileManager.default.fileExists(atPath: $0.path) } == true)

@@ -1,6 +1,21 @@
 import SwiftUI
 
 @main
+enum XFinderEntry {
+    @MainActor static func main() {
+        let arguments = CommandLine.arguments.dropFirst()
+        guard arguments.first == "media" else {
+            XFinderApp.main()
+            return
+        }
+        Task { @MainActor in
+            let code = await MediaCLI.run(Array(arguments.dropFirst()))
+            exit(code)
+        }
+        dispatchMain()
+    }
+}
+
 struct XFinderApp: App {
     @NSApplicationDelegateAdaptor(XFinderApplicationDelegate.self) private var applicationDelegate
     @StateObject private var store: WorkspaceStore

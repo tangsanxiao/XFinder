@@ -63,6 +63,10 @@ struct MediaDownloadBatch {
         }
     }
 
+    static func identity(_ link: String) -> String {
+        youtubeVideo(link).map { "youtube:" + $0.id } ?? link
+    }
+
     static func youtubeVideo(_ link: String) -> (id: String, fullLink: String)? {
         guard var parts = URLComponents(string: link), let host = parts.host?.lowercased() else { return nil }
         let path = parts.path.split(separator: "/")

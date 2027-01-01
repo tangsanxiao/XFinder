@@ -31,6 +31,17 @@ struct MediaTools: Sendable {
     let hasFFmpeg: Bool
     let hasNode: Bool
     var bundled = false
+    var verifyStream = false
+
+    var environment: [String: String] {
+        var env = ProcessInfo.processInfo.environment
+        env["PATH"] = searchPath
+        env["LC_ALL"] = "en_US.UTF-8"
+        if bundled {
+            for key in ["NODE_OPTIONS", "NODE_PATH", "PYTHONPATH", "PYTHONHOME"] { env[key] = nil }
+        }
+        return env
+    }
 
     static func discover(customPath: String?, resources: URL? = Bundle.main.resourceURL) -> Self? {
         // Packaged builds use only the signed set. Never silently mix it with user tools.
@@ -346,13 +357,7 @@ final class MediaDownloadJob: @unchecked Sendable {
             process.executableURL = tools.executable
             process.arguments = tools.arguments(for: link, selection: selection)
             process.currentDirectoryURL = stage
-            var env = ProcessInfo.processInfo.environment
-            env["PATH"] = tools.searchPath
-            env["LC_ALL"] = "en_US.UTF-8"
-            if tools.bundled {
-                for key in ["NODE_OPTIONS", "NODE_PATH", "PYTHONPATH", "PYTHONHOME"] { env[key] = nil }
-            }
-            process.environment = env
+            process.environment = tools.environment
             process.standardInput = FileHandle.nullDevice
             process.standardOutput = output
             process.standardError = output
@@ -397,7 +402,16 @@ final class MediaDownloadJob: @unchecked Sendable {
             throw MediaProcessFailure(line: diagnostic, stage: stageName, exitCode: process.terminationStatus)
         }
         guard let path else { throw MediaDownloadError.invalidOutput }
-        return try save(file: URL(fileURLWithPath: path), staging: stage, destination: destination)
+        let file = URL(fileURLWithPath: path)
+        if tools.verifyStream {
+            guard
+                file.deletingLastPathComponent().resolvingSymlinksInPath().path == stage.resolvingSymlinksInPath().path,
+                MediaDownload.safeToResume(stage)
+            else { throw MediaDownloadError.invalidOutput }
+            try MediaInspection.verify(file: file, tools: tools, kind: selection.kind)
+            if control.sync(execute: { cancelled }) { throw CancellationError() }
+        }
+        return try save(file: file, staging: stage, destination: destination)
     }
 
     func save(file: URL, staging: URL, destination: URL) throws -> URL {

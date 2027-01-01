@@ -33,6 +33,8 @@ Designed and implemented with help from an LLM. It doesn't try to replace Finder
 
 ### Media download
 
+For local automation and the shared GUI queue, see [Media CLI](docs/media-cli.md) (requires a build with CLI support, not v0.8.4).
+
 **Download Log** shows up to 200 recent attempts across queues, including stage, timestamp, HTTP status when available and available space at the start. The info icon on a task with failures filters the log to that task. Diagnostic entries contain no raw tool output, paths or URLs. The active queue itself still stores URLs for recovery. After the downloader's own retries, XFinder retries transient network failures after 3 and 10 seconds in the same working folder. It does not automatically retry login, rate limiting, processing or storage failures. A low-space warning appears below 8 GiB or if the estimated remaining stream exceeds available space minus a 256 MiB reserve. Below 256 MiB, new transfers stop until space is freed or the folder is changed.
 
 The last queue is stored locally in Application Support/XFinder/MediaDownloads (including its URLs). Open Media Download to restore it; nothing restarts automatically. Stop Queue retains partial files for supported servers; Pause after this item waits for a safe task boundary. Resume is best effort if a server rejects byte ranges or changes streams. Existing downloads are reused by media identity, type and resolution while the recorded file, size and modification date still match. New Download replaces the active queue, not the completion history.
@@ -140,6 +142,8 @@ XFinder 把多个文件夹放进同一个窗口,让你在多个目录之间同�
 - 面板位置、排序、视图模式与设置跨启动持久化;中英双语界面(默认跟随系统)。
 
 ### 媒体下载
+
+终端或 Codex 调用请看 [媒体下载 CLI](docs/media-cli.md)。需要包含 CLI 的新版构建，v0.8.4 不含此入口。
 
 「下载诊断」保留最近 200 条尝试记录，包含时间、阶段、可识别的 HTTP 状态码和开始时的磁盘空间。点击有过失败记录的任务旁的信息图标可筛选该项。诊断记录不保存原始报错、路径或链接；当前队列仍需保存链接以便恢复。工具自身重试后若仍遇到临时网络错误，XFinder 会在 3 秒、10 秒后各重试一次，复用同一工作目录。登录限制、限流、媒体处理和存储错误不会自动重试。可用空间不足 8 GiB 或当前流预计剩余量超过可用空间减去 256 MiB 时显示预警；低于 256 MiB 时停止启动新任务，请释放空间或更换目录。
 

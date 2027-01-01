@@ -1,0 +1,20 @@
+#!/bin/zsh
+# Resolve the real launcher, including when invoked through ~/.local/bin.
+set -eu
+root="${0:A:h}"
+if [[ "${root:t}" == Resources && "${root:h:t}" == Contents ]]; then
+    app="${root:h:h}"
+else
+    app="${root:h}/dist/development/XFinder.app"
+fi
+bin="$app/Contents/MacOS/XFinder"
+if [[ ! -x "$bin" ]]; then
+    print -u2 "XFinder executable not found: $bin"
+    exit 3
+fi
+case "${1:-}" in
+    media) exec "$bin" "$@" ;;
+    open) exec /usr/bin/open "$app" ;;
+    ''|--help|-h|help) exec "$bin" media --help ;;
+    *) print -u2 'Usage: xfinder media --help | xfinder open'; exit 2 ;;
+esac
