@@ -2,6 +2,13 @@
 
 Key user-visible changes to XFinder. Newest first.
 
+## [0.8.6] - Resumable App Updates
+
+### Improved
+- Resume interrupted app updates after cancellation or relaunch by checking for updates again. Only matching packages reuse saved progress.
+- Automatically retry transient network failures and switch between GitHub Releases and the GitHub API. Sparkle still verifies the signed archive before installation.
+- Keep update progress separate from media downloads, saved queues and download history. These improvements apply to updates started from this version onward.
+
 ## [0.8.5] - Media CLI and Shared Download Queues
 
 ### Added

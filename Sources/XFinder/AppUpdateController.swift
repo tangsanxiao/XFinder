@@ -18,6 +18,9 @@ final class AppUpdateController: NSObject, ObservableObject, SPUUpdaterDelegate 
     private var observations: Set<AnyCancellable> = []
     private var pendingInstall: (() -> Void)?
     private var didStart = false
+    private var checkURL: URL?
+    private var checkTask: Task<Void, Never>?
+    private var transfer: Task<Void, Never>?
     private let waitForPresentationDismissal: @MainActor () async -> Bool
 
     init(
@@ -58,6 +61,68 @@ final class AppUpdateController: NSObject, ObservableObject, SPUUpdaterDelegate 
     func checkForUpdates() {
         guard canCheckForUpdates else { return }
         controller?.checkForUpdates(nil)
+    }
+
+    func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
+        checkTask?.cancel()
+        checkURL = nil
+        guard Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String == UpdateTransport.feed.absoluteString,
+            let relay = UpdateRelay(filename: "appcast.xml")
+        else { return }
+        checkURL = relay.url
+        checkTask = Task {
+            do { try await relay.serve() } catch { /* Sparkle presents the check failure. */  }
+        }
+    }
+
+    func feedURLString(for updater: SPUUpdater) -> String? {
+        checkURL?.absoluteString
+    }
+
+    func updater(_ updater: SPUUpdater, willDownloadUpdate item: SUAppcastItem, with request: NSMutableURLRequest) {
+        guard let store, let url = item.fileURL?.absoluteURL, request.url?.absoluteString == url.absoluteString,
+            let enclosure = item.propertiesDictionary["enclosure"] as? [String: Any],
+            let signature = enclosure["sparkle:edSignature"] as? String,
+            let archive = UpdateArchive(
+                url: url, build: item.versionString, length: item.contentLength, signature: signature),
+            let relay = UpdateRelay(filename: url.lastPathComponent)
+        else { return }
+        request.url = relay.url
+        request.timeoutInterval = 240
+        transfer?.cancel()
+        let safety = store.lifecycleSafety
+        let operation = safety.beginOperation(store.loc("下载应用更新", "Download application update"))
+        transfer = Task {
+            defer { safety.endOperation(operation) }
+            let transport = UpdateTransport(onRetry: { [weak store] attempt in
+                await MainActor.run {
+                    guard !Task.isCancelled, let store else { return }
+                    store.statusMessage = store.loc(
+                        "更新下载中断，正在切换入口重试（\(attempt)/5）…",
+                        "Update interrupted. Retrying via the alternate source (\(attempt)/5)…")
+                }
+            })
+            do {
+                try await relay.serve(
+                    transport: transport, archive: archive,
+                    directory: URL.cachesDirectory.appendingPathComponent("XFinder/Updates"))
+            } catch {
+                if !Task.isCancelled, error as? UpdateTransferError != .disconnected {
+                    store.statusMessage = store.loc(
+                        "更新下载中断，请重新检查更新。", "Update interrupted. Check for updates to retry.")
+                }
+            }
+        }
+    }
+
+    // Let Sparkle cancel its client first. Closing the stream in userDidCancelDownload
+    // makes URLSession report a truncated download and displays a spurious error alert.
+    func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: Error?) {
+        checkURL = nil
+        checkTask?.cancel()
+        checkTask = nil
+        transfer?.cancel()
+        transfer = nil
     }
 
     func setAutomaticChecks(_ value: Bool) {

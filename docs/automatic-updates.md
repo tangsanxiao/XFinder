@@ -20,6 +20,8 @@
 | 位置 | 职责 |
 | --- | --- |
 | AppUpdateController | 应用级唯一更新器、KVO 状态、手动检查、延后安装回调 |
+| UpdateTransport / UpdateRequest | 限制 GitHub 来源、请求大小与重试次数；校验 Range 并写入更新专用缓存 |
+| UpdateRelay | 仅在更新时向 Sparkle 提供一次性的回环 HTTP 数据流，不接受客户端指定上游 |
 | AppLifecycleSafety | 在退出边界读取文档实时状态和文件操作计数，不逐字订阅或轮询 |
 | XFinderApplicationDelegate | 普通退出与更新退出共用保护；异步保存后再次检查 |
 | MarkdownWindowCloseGuard | 单独关闭文档也保护编辑，保留原窗口代理行为 |
@@ -30,7 +32,7 @@
 | verify-release.sh | 验证真实解压产物及归档签名，不读取 Sparkle 私钥 |
 | publish-release.sh | 干净提交、验收记录、CI、草稿附件、标签、Release 门禁 |
 
-没有新增目录扫描、递归、文件监听或主线程文件 IO。下载、校验、解压交给 Sparkle。安全检查仅在退出/安装时遍历已打开文档和活跃任务；保存沿用后台文件服务。框架加载、网络调度与下载仍有资源成本，必须按[验收手册](upgrade-acceptance.md)实测，不宣称零开销。
+没有新增目录扫描、递归、文件监听或主线程文件 IO。续传在后台进行，Sparkle 仍负责进度、归档验签、解压、安装和重启。安全检查沿用现有文档和活跃任务保护。下载期间另需最多一份更新包的磁盘空间，续传会从本地分块读回已有部分；必须按[验收手册](upgrade-acceptance.md)实测，不宣称零开销。
 
 ## 更新源
 
@@ -41,6 +43,13 @@ https://github.com/tangsanxiao/XFinder/releases/latest/download/appcast.xml
 ~~~
 
 使用 GitHub 官方 latest/download 附件入口，无需 Pages 或客户端 GitHub token。每个正式 Release 同时包含完整 ZIP、SHA-256 和 appcast.xml。归档链接固定到该版本，不用 latest ZIP 链接。Release 公布后附件一起对外可用；短时缓存只应延后发现，不应导致安装未经签名的归档。
+
+### 断点续传与故障切换
+
+- 正式更新先访问 GitHub Releases 直链；失败时通过 GitHub REST API 按 latest 查找清单，按固定 tag、文件名及长度查找 ZIP。外部请求仅走 HTTPS 和指定 GitHub 域名。两个入口可能共用同一 CDN，不能保证 GitHub 整体故障时可用。
+- 清单最多 3 次尝试，ZIP 最多 6 次，分别等待 1、2 秒和 1、2、4、8、8 秒。用户取消不自动重试。超限或取消后，重新“检查更新”即可尝试接续。仅在请求期间监听 127.0.0.1 的临时端口，随机路径只供一次请求；不改系统代理，不常驻。
+- 缓存位于用户缓存目录的 `XFinder/Updates`，只保留一个未完成包（最大 512 MiB）。URL、build、长度或签名变化即从头开始。只接受起点和总长匹配的 206 响应，禁止将 200 全包追加到断点。完整响应不再复用；归档损坏由 Sparkle 拒绝，下一次重新下载。此缓存与媒体队列和历史无关。
+- 验收时在隔离目录用真实签名包前缀模拟中断，确认线上补齐、验签安装、重启及队列保持；另用本地 HTTP 提前断开连接测试自动重试。低 build 测试副本不能代替旧版原包到新发布候选包的验收。
 
 Release workflow 串行验证后才设为 latest；版本和 build number 均须递增。恢复旧功能应发布更高 build 的修复版本，不静默降级、不替换公开归档。当前只支持 macOS 13+ / arm64，appcast 使用对应要求；首次不做差分或灰度。
 
